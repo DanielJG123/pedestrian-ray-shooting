@@ -43,6 +43,16 @@ Algorithms and Applications**, 3rd ed., Springer, 2008.
 - Chapter 6: trapezoidal maps for point location.
 - Both are followed in `triangulation.hpp` and `point_location.hpp`.
 
+## Visibility polygons
+
+**B. Joe and R. B. Simpson. Corrections to Lee's visibility polygon algorithm.** *BIT*
+27:458–473, 1987. [doi:10.1007/BF01937271](https://doi.org/10.1007/BF01937271).
+- Full version with pseudocode and proofs:
+  [*Algorithms and correctness proofs for visibility polygon computations*](https://cs.uwaterloo.ca/research/tr/1987/CS-87-03.pdf),
+  University of Waterloo report CS-87-03.
+- `visibility.hpp` transcribes Algorithm 1 from this report, using its Section 5 for
+  vertex viewpoints.
+
 ## Motivating application
 
 **Y. Choi, S. Lee and H.-K. Ahn. Maximum-area and maximum-perimeter rectangles in

@@ -179,7 +179,27 @@ public class uses rationals.
 These make the mesh a counterclockwise simplicial disk whose boundary is the simple
 polygon. By the degree argument, every interior point is then covered exactly once.
 
-## 9. Preprocessing cost
+## 9. Visibility polygons (Joe and Simpson)
+
+`visibility.hpp` implements Algorithm 1 of the report CS-87-03: the procedure VISPOL
+and its procedures LEFT, RIGHT, SCANA, SCANB, SCANC and SCAND, with every case label
+(V1)–(V3), (L1)–(L4), (R1)–(R4), (A1)–(A3), (B1)–(B2), (C1) and (D1) marked in the code.
+
+The viewpoint is a polygon vertex, which the report's Section 5 covers:
+- vertices are relabelled v_0 = successor, …, v_n = predecessor;
+- polar angles are measured from the direction z→v_0;
+- θ(v_n), the interior angle at z, replaces 2π in (V3) and SCANB.
+
+Angular displacements are kept exactly as a pair (whole turns, direction) and updated
+with formula (1.1) from the sign of each turn. Intersection points are exact rationals.
+
+A configuration outside the report's assumptions raises `DegenerateInput`, for example
+a scan reaching the last edge without exiting. No such configuration occurred in the
+tests. Viewpoints collinear with two other vertices are excluded, as in the report's
+assumption (V0). The report's 1985 companion describes the extra cases for its
+Algorithm 2; they are not implemented.
+
+## 10. Preprocessing cost
 
 The paper's preprocessing is O(n). Here it is O(n log n) for the triangulation and
 point location (expected for the latter). The geodesic and tangent stages are not

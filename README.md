@@ -57,6 +57,19 @@ A `Hit` gives:
 
 Indices always refer to the caller's ring, even when the input is clockwise.
 
+### Visibility polygons
+
+`prs::visibility_from_vertex(polygon, z)` (header `prs/visibility.hpp`) computes the
+visibility polygon from a polygon vertex in O(n) time. It follows Algorithm 1 of Joe and
+Simpson (1987), the corrected form of Lee's algorithm, transcribed procedure by
+procedure from the authors' technical report.
+- **Output:** the boundary chain from the vertex's successor to its predecessor. Each
+  point is labelled as a polygon vertex or a point on a polygon edge.
+- **Visibility:** v is visible when the open segment from the viewpoint to v lies in the
+  open interior, as in the paper.
+- **Assumption, as in the paper:** no two other vertices are collinear with the
+  viewpoint. `visibility_general_position` checks this in O(n log n).
+
 ### Semantics
 
 The polygon is closed, so its boundary counts as inside. For a source `s` in the polygon
@@ -148,6 +161,9 @@ Every component has an independent exact check (`tests/`, run by `ctest`):
   rectilinear shapes, with axis-parallel, diagonal and vertex-to-vertex rays.
 - **Hand-checked semantics:** grazing, edge-following, boundary sources and index
   mapping.
+- **Visibility polygons:** checked from every vertex of every test polygon. The set
+  of visible vertices and the first boundary point along random directions, and along
+  directions through every vertex, both match brute force.
 - **Stabbing bound:** in convex polygons every chord crosses at most 2 log₂ n + 1
   triangles; other families are checked against 8 log₂ n + 8.
 

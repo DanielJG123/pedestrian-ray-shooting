@@ -21,7 +21,7 @@ if(PRS_BUILD_TESTS)
     enable_testing()
     foreach(t test_polygon test_triangulation test_shortest_path test_steiner_triangulation
               test_walk test_point_location test_ray_shooter test_semantics test_invariance
-              test_collinear test_stabbing)
+              test_collinear test_stabbing test_visibility)
         add_executable(${t} tests/${t}.cpp)
         target_link_libraries(${t} PRIVATE prs::prs)
         if(NOT MSVC)
