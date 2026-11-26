@@ -94,11 +94,33 @@ None of these changes the query structure or its O(log n) walk.
 
 | Paper | Here | Why |
 |---|---|---|
-| Linear-time triangulation (Chazelle 1991) | Monotone partition, O(n log n) | Chazelle's algorithm is not practical to implement. |
+| Linear-time triangulation (Chazelle 1991) | Monotone partition, O(n log n) | Chazelle's algorithm is not practical to implement; see below. |
 | Linear-time geodesics and tangents (Guibas–Hershberger shortest-path structure) | Funnel algorithm on triangulation sleeves; tangents by local search with an exact check | Simpler. Preprocessing is not proven linear (see notes). |
 | Real-number arithmetic | Exact GMP rationals throughout | Exact answers. |
 | Point location with a deterministic structure ([8], [15] of the paper) | Randomized trapezoidal map of the polygon's edges (expected O(log n)), then a walk from the edge below the point | Standard and simpler. The second walk follows a segment inside P, so Theorem 5.3 bounds it too. |
 | Weight-balanced roots found by doubling search | Binary search | O(log k) more per node, preprocessing only. |
+
+### Why not Chazelle's linear-time triangulation
+
+Chazelle's algorithm ([1991](https://doi.org/10.1007/BF02574703)) settled the
+complexity of polygon triangulation, but it is a theoretical result:
+- **Its structure is deep.** It builds visibility maps of ever longer boundary chains,
+  first by merging them bottom-up at a coarse granularity, then by refining them
+  top-down. This relies on polygon-cutting theorems and several layers of auxiliary
+  structures.
+- **Its constants are large.** Correctness hinges on many delicate special cases.
+- **It is generally regarded as impractical**, and we know of no complete
+  implementation.
+
+Practical libraries use O(n log n) methods such as monotone partition, or randomized
+near-linear ones such as Seidel's.
+
+For this library the cost is one extra log n factor in a step that runs once, before
+any query; queries are unaffected. Larger algorithms built on top see no change. For
+example, Choi, Lee and Ahn's largest-rectangle algorithm already spends O(n³ log n)
+time, and O(kn² log n) on its own preprocessing. Against that, O(n log n) instead of
+O(n) for building the ray shooter is invisible: the whole build takes 0.1–0.3 s at
+n ≈ 1,000 here.
 
 [docs/implementation-notes.md](docs/implementation-notes.md) records every
 interpretation the paper left open: Steiner point placement, collinear inputs, the
@@ -122,6 +144,15 @@ Every component has an independent exact check (`tests/`, run by `ctest`):
   sources, which must be rejected.
 - **Invariance:** 11,900 checks that mirroring, quarter turns and the exact rational
   rotations of the 3-4-5 and 5-12-13 triangles leave every answer unchanged.
+- **Collinear inputs:** grid-snapped stars, rectilinear histograms and hand-made
+  rectilinear shapes, with axis-parallel, diagonal and vertex-to-vertex rays.
+- **Hand-checked semantics:** grazing, edge-following, boundary sources and index
+  mapping.
+- **Stabbing bound:** in convex polygons every chord crosses at most 2 log₂ n + 1
+  triangles; other families are checked against 8 log₂ n + 8.
+
+`PRS_TEST_SCALE=k ctest` multiplies the number of random inputs by k. Continuous
+integration runs the default suite on every push and a 4× run weekly.
 
 ## Performance
 
@@ -141,19 +172,28 @@ In star-shaped polygons, combs and spirals up to n = 16,384, the worst walk foun
 59 triangles. Times are for exact rational arithmetic, and no floating-point filter is
 used yet.
 
-## References
+## Papers
 
-- J. Hershberger and S. Suri. A pedestrian approach to ray shooting: Shoot a ray, take
-  a walk. *J. Algorithms* 18(3):403–431, 1995. Preliminary version in SODA 1993.
-- B. Chazelle, H. Edelsbrunner, M. Grigni, L. Guibas, J. Hershberger, M. Sharir and
-  J. Snoeyink. Ray shooting in polygons using geodesic triangulations. *Algorithmica*
-  12:54–68, 1994.
-- M. de Berg, O. Cheong, M. van Kreveld and M. Overmars. *Computational Geometry:
-  Algorithms and Applications*, 3rd ed., Springer, 2008 (monotone partition, trapezoidal
-  maps).
-- D. T. Lee and F. P. Preparata. Euclidean shortest paths in the presence of
-  rectilinear barriers. *Networks* 14(3):393–410, 1984 (funnel algorithm).
+[docs/papers.md](docs/papers.md) lists every paper the code follows, with links and
+what each contributes. The essentials:
+- **Hershberger and Suri, the algorithm implemented here.** J. Hershberger and S. Suri.
+  A pedestrian approach to ray shooting: Shoot a ray, take a walk. *J. Algorithms*
+  18(3):403–431, 1995. Open copy:
+  [DIMACS TR 93-56](https://archive.dimacs.rutgers.edu/archive/TechnicalReports/abstracts/1993/93-56.html).
+- **Chazelle et al., the balanced geodesic triangulation it builds on.** B. Chazelle,
+  H. Edelsbrunner, M. Grigni, L. Guibas, J. Hershberger, M. Sharir and J. Snoeyink. Ray
+  shooting in polygons using geodesic triangulations. *Algorithmica* 12:54–68, 1994.
+  [doi:10.1007/BF01377183](https://doi.org/10.1007/BF01377183).
+- **Chazelle, the linear-time triangulation it assumes.** B. Chazelle. Triangulating a
+  simple polygon in linear time. *Discrete Comput. Geom.* 6:485–524, 1991.
+  [doi:10.1007/BF02574703](https://doi.org/10.1007/BF02574703).
+- **Choi, Lee and Ahn, the application that motivated this library.** Y. Choi, S. Lee
+  and H.-K. Ahn. Maximum-area and maximum-perimeter rectangles in polygons.
+  *Comput. Geom.* 94:101710, 2021.
+  [doi:10.1016/j.comgeo.2020.101710](https://doi.org/10.1016/j.comgeo.2020.101710).
 
 ## License
 
-GPL-3.0-or-later. See [LICENSE](LICENSE).
+Zero-Clause BSD (0BSD): use, copy, modify and distribute for any purpose, with no
+conditions, not even attribution. See [LICENSE](LICENSE). The GMP dependency is
+licensed separately (LGPL v3 or GPL v2).
