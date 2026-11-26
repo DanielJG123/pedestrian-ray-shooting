@@ -192,8 +192,9 @@ what each contributes. The essentials:
   *Comput. Geom.* 94:101710, 2021.
   [doi:10.1016/j.comgeo.2020.101710](https://doi.org/10.1016/j.comgeo.2020.101710).
 
-## License
+## License and citation
 
-Zero-Clause BSD (0BSD): use, copy, modify and distribute for any purpose, with no
-conditions, not even attribution. See [LICENSE](LICENSE). The GMP dependency is
-licensed separately (LGPL v3 or GPL v2).
+MIT: use it for anything, provided the copyright notice is kept. If you use the
+library in published work, please cite it ([CITATION.cff](CITATION.cff); GitHub's
+"Cite this repository" button gives the formatted entry) and the Hershberger–Suri paper.
+The GMP dependency is licensed separately (LGPL v3 or GPL v2).

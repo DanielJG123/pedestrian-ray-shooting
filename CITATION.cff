@@ -1,0 +1,23 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "pedestrian-ray-shooting: exact ray shooting in a simple polygon"
+authors:
+  - family-names: Goodstein
+    given-names: Daniel
+license: MIT
+version: 0.1.0
+repository-code: "https://github.com/DanielJG123/pedestrian-ray-shooting"
+references:
+  - type: article
+    title: "A pedestrian approach to ray shooting: Shoot a ray, take a walk"
+    authors:
+      - family-names: Hershberger
+        given-names: John
+      - family-names: Suri
+        given-names: Subhash
+    journal: "Journal of Algorithms"
+    volume: 18
+    issue: 3
+    start: 403
+    end: 431
+    year: 1995
