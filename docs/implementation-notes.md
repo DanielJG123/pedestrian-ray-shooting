@@ -1,0 +1,192 @@
+# Implementation notes
+
+These notes record how each part of Hershberger and Suri's paper was implemented, and
+every point where the paper leaves a choice open. Section numbers refer to the DIMACS
+technical report 93-56 (August 1993), which matches the journal version's structure.
+
+## 1. Pipeline
+
+1. **Input** (`polygon.hpp`): exact rationals from binary64. Clockwise input is
+   reversed, and indices map back. Simplicity is checked exactly with a Shamos–Hoey
+   sweep.
+2. **Triangulation** (`triangulation.hpp`): monotone partition and monotone
+   triangulation, O(n log n).
+3. **Geodesics** (`shortest_path.hpp`): funnel algorithm on the sleeve of the
+   triangulation between two vertices.
+4. **Balanced geodesic triangulation and GDT** (`geodesic_decomposition.hpp`, §2):
+   - The first kite joins vertices 0, ⌊n/3⌋ and ⌊2n/3⌋.
+   - The pocket of chain P(i, j) uses the middle vertex m = i + ⌊(j − i)/2⌋ (indices
+     mod n).
+   - Apexes are where the kite's geodesics stop sharing a prefix. A kite is empty when
+     two apexes coincide.
+5. **Steiner triangulation** (`steiner_triangulation.hpp`, §2.2 and §3): first with
+   equal weights, then with the paper's weights (§4, `weights.hpp`).
+6. **Certificate** (`mesh.hpp`, `Mesh::finalize`), checked exactly on every build.
+7. **Queries**: point location (`point_location.hpp`), then the walk (`walk.hpp`).
+
+## 2. Boomerang decomposition of a geodesic triangle (§2.2)
+
+The paper says to "pick two rays incident to each apex and extending into the geodesic
+triangle" and to connect them (Fig. 2), without saying where. A boomerang with chain C
+and apex a needs C to lie in the triangle formed by C's endpoints and a. Equivalently, a
+must lie beyond both end tangents of C: in the cone whose vertex p is where the lines
+of C's first and last edges meet. Any valid apex is therefore in that cone.
+
+The implementation:
+- places each Steiner apex at s = p + t·w, where w is the sum of the two end-edge
+  directions (normalized in the L1 norm, so it stays rational);
+- tries t = L/2, L/4, … (L the L1 perimeter of the apex triangle);
+- for each t, checks exactly that s is strictly left of every chain edge;
+- then ear-clips the small core polygon formed by the apexes, the Steiner points and
+  the vertices of straight chains, requiring counterclockwise triangles.
+
+The first t that passes is used. If none passes within 80 halvings, the build raises
+`DegenerateInput`; this has not happened in any test. The certificate does not depend
+on this search: whatever the placement, an invalid mesh is rejected.
+
+The paper's special cases are handled as follows:
+- **Exactly one curved chain:** the triangle is already a boomerang, with apex at the
+  opposite corner, so no Steiner points are added. This needs the other two chains to
+  be single edges.
+- **Two curved chains:** the result is three triangles and two boomerangs, as in
+  Fig. 2(ii).
+
+## 3. Boomerang triangulation (§3)
+
+This follows Fig. 3:
+1. The root edge of the boomerang's tree is extended to meet both sides, at Steiner
+   points a and b.
+2. This creates triangles xaz, au_iz, u_iv_iz, v_ibz and byz.
+3. The two smaller boomerangs are recursed on.
+
+The zero-area triangles xaz and byz are kept as **flat faces**, the paper's
+"conceptual triangulation", rather than perturbed. The walk crosses them in zero
+distance. The nested flat faces along a side behave like a search tree over that
+side's subdivision points.
+
+Every side of every sub-boomerang lies on one of two kinds of line, so Steiner
+coordinates do not grow with the recursion depth:
+- the line of a top-level side, through a chain endpoint and the top apex;
+- the line of a chain edge.
+
+Each Steiner point is computed from these lines directly.
+
+When two adjacent geodesic triangles are both single boomerangs sharing a side, flat
+faces lie on both sides of that side. They are glued along their long edges, and the
+walk handles this like any other edge.
+
+## 4. Collinear vertices
+
+The paper assumes nothing about collinearity, but its figures are in general position.
+The implementation supports collinear non-consecutive vertices:
+- **Geodesics keep collinear vertices**, as straight bends, so no path edge passes
+  through a vertex.
+- **A straight chain needs no boomerang.** This is a chain with several edges but no
+  turning vertex. Its vertices join the core polygon.
+- **A collinear run inside a curved chain counts as one tree element.** Its weight is
+  the sum of its edges' weights; when it is the root, its sub-edges each form a
+  triangle with the apex.
+
+Consecutive straight vertices (180°) are rejected at input, because they make an edge
+ambiguous.
+
+## 5. Weights (§4 and §6)
+
+- **Bay size:** the bay of a chain edge u→v, with the geodesic triangle on its left,
+  is the polygon boundary from u to v counterclockwise, so its size is
+  (v − u) mod n edges.
+- **Parent chain and root:** these get bay-size weights only. Other child chains get
+  the average of their normalized bay-size, up-tangent and down-tangent weights. A
+  component with no tangents contributes 0.
+- **Tangent levels (§6):** tangents are computed only for nodes of depth below
+  ⌊log₂ n − 2 log₂ log₂ n⌋. Every edge of a deeper geodesic triangle gets weight 1.
+  The option `tangents_at_all_levels` lifts this limit.
+- **Admissible outer common tangents** are found for each pair of a non-root triangle's
+  child chain C and an ancestor's chain C(τ′, τ), on both sides:
+  - Starting at the chains' first vertices, a local search moves each endpoint to a
+    neighbour lying strictly on the wrong side.
+  - The result is accepted only if all vertices of both chains are on one side, which
+    is checked exactly.
+  - If the local search fails, every vertex pair is tried, for chain pairs of at most
+    4,096 combinations. Larger pairs are skipped.
+  - **Admissibility** ("the edge lies completely inside P") is tested exactly with one
+    ray-shooting query in the first, equal-weight triangulation.
+- **Interpretations:**
+  - The root has two chains not leading to a given descendant, and both are paired
+    with it.
+  - When a pair of chains admits two outer common tangents, both are used.
+  - The j-th ancestor with any admissible tangent (counted from the lowest) gives
+    weight 2^−j to each of its tangent vertices on C. Each tangent also gives
+    4^(i−j) to its vertex on the ancestor's chain.
+  - A vertex weight is split evenly between its incident chain edges.
+- **Floating point:** weights are doubles. They only choose the tree shapes; any
+  positive weights give a correct triangulation, verified by the certificate.
+
+## 6. Point location
+
+The paper allows "any of the well-known data structures for point location". Here a
+randomized trapezoidal map covers the polygon's n edges, with a fixed shuffle seed and
+lexicographic x-order (a symbolic shear). It reports one of four things:
+- the point is outside;
+- the point is a vertex;
+- the point is on an edge;
+- otherwise, the polygon edge directly below the point, and the x-extent of its
+  trapezoid.
+
+In the last case, the triangle containing the point is found by walking the Steiner
+triangulation:
+1. Start from a point on that edge inside the trapezoid, which is convex and inside P.
+2. Walk to the query point. The segment lies in P, so Theorem 5.3 bounds this walk by
+   O(log n).
+3. Start points are taken at generic fractions of the trapezoid's x-extent, so the walk
+   does not run along a mesh edge.
+4. If every start is aligned, or the trapezoid has zero width, an exact scan of the
+   faces is used. This is O(n), but only in that degenerate case.
+
+## 7. The walk
+
+The walk never computes an intersection point. At each step it uses two exact signs:
+- which side of the ray's line each mesh vertex is on;
+- for vertices on that line, their position along the ray.
+
+Its rules are:
+- **Proper triangles:** the exit is the unique edge whose endpoints are on the right
+  and then the left of the ray, in counterclockwise order, or the vertex between them.
+- **Flat faces:** the exit is the other edge whose endpoints are on opposite sides.
+- **At a vertex:** a binary search over the vertex's counterclockwise fan finds the
+  sector containing the direction. Exact angle comparisons are made relative to the
+  fan's first edge.
+- **Along an edge:** a direction exactly along a fan edge moves along that edge.
+- **Leaving at a vertex:** at a polygon vertex, a direction outside the closed interior
+  angle ends the walk.
+
+Only the final answer is a quotient. `MeshWalker<FT>` is templated on the number type,
+so the walk can run with exact algebraic numbers for the source and direction. The
+public class uses rationals.
+
+## 8. Certificate
+
+`Mesh::finalize` checks, exactly:
+- proper faces are counterclockwise;
+- every flat face is a segment with exactly one interior middle vertex;
+- each polygon edge appears once, with no twin, and every other edge appears once in
+  each direction;
+- every vertex link is a single fan: closed for Steiner points, open for polygon
+  vertices;
+- V − E + F = 1;
+- the proper faces' areas sum to the polygon's area.
+
+These make the mesh a counterclockwise simplicial disk whose boundary is the simple
+polygon. By the degree argument, every interior point is then covered exactly once.
+
+## 9. Preprocessing cost
+
+The paper's preprocessing is O(n). Here it is O(n log n) for the triangulation and
+point location (expected for the latter). The geodesic and tangent stages are not
+proven to be near-linear here:
+- each geodesic costs time linear in its sleeve;
+- the tangent stage uses local search plus an exact check.
+
+The measured build times grow close to linearly on the benchmark families (convex:
+2.0 s at n = 16,384, star and comb: 3–6 s). The query cost does not depend on any of
+this.
