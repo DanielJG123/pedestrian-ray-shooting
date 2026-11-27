@@ -57,6 +57,21 @@ A `Hit` gives:
 
 Indices always refer to the caller's ring, even when the input is clockwise.
 
+### Algebraic coordinates
+
+`prs::FieldRayShooter<FT>` (header `prs/field_ray_shooter.hpp`) shoots rays whose source
+and direction have coordinates in any exact ordered field `FT` constructible from
+`prs::Rational`, for example real algebraic numbers.
+- **Calls:** `shoot_from_edge(e, sx, sy, dx, dy)` for a source on the closed input edge
+  `e`, and `shoot_from_vertex(i, dx, dy)`.
+- **Cost:** the source's edge or vertex is given, so there is no point location. A query
+  is the same walk as `shoot`, through the same Steiner triangulation, so it crosses
+  O(log n) triangles. Building the object converts the mesh to `FT` once, in O(n).
+- **Result:** a `FieldHit<FT>` with `kind`, `index` and `faces_visited` as in `Hit`, and
+  t* as the quotient `t_num / t_den` (with `t_den > 0`). `reaches(s)` tells whether
+  t* >= s.
+- **Semantics:** those of `shoot`.
+
 ### Visibility polygons
 
 `prs::visibility_from_vertex(polygon, z)` (header `prs/visibility.hpp`) computes the
@@ -164,6 +179,9 @@ Every component has an independent exact check (`tests/`, run by `ctest`):
 - **Visibility polygons:** checked from every vertex of every test polygon. The set
   of visible vertices and the first boundary point along random directions, and along
   directions through every vertex, both match brute force.
+- **Algebraic coordinates:** `FieldRayShooter<Rational>` equals `shoot` and
+  `shoot_from_vertex` exactly on 30,000 queries. With a quadratic field Q(sqrt 2), 4,300
+  queries with irrational sources and directions match an O(n) brute force.
 - **Stabbing bound:** in convex polygons every chord crosses at most 2 log₂ n + 1
   triangles; other families are checked against 8 log₂ n + 8.
 
