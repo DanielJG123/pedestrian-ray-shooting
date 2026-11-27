@@ -40,7 +40,19 @@ int main() {
     std::mt19937_64 g(17);
     std::uniform_real_distribution<double> U(-1, 1);
     long viewpoints = 0, skipped = 0, scanned = 0, size = 0;
-    for (const auto& [name, ring] : prs_test::corpus(50, 8, false)) {
+    auto polygons = prs_test::corpus(50, 8, false);
+    // Regression: a convex viewpoint whose interior angle is smaller than the angle of v_1, so
+    // that the first edge v_0 v_1 already crosses the ray z v_n (step V3 used to miss it and
+    // stop with "RIGHT at the last vertex"). The pentagon is ProjectMIR's corpus case
+    // G2-random5-s100 (viewpoint 4); small sharp stars hit the same case.
+    polygons.push_back({"pentagon G2-random5-s100",
+                        {{2.987930662503136, 3.885646171548308}, {-7.873534921834826, 2.2913898274714075},
+                         {-1.5991069406576723, -5.57115605524375}, {-0.19471000244473166, -1.7103358631747825},
+                         {0.6645674944426091, -5.060058722847344}}});
+    for (int n = 4; n <= 8; ++n)
+        for (unsigned seed = 0; seed < 80; ++seed)
+            polygons.push_back({"sharp star(" + std::to_string(n) + ", " + std::to_string(seed) + ")", prs_test::star(n, seed, 0.02)});
+    for (const auto& [name, ring] : polygons) {
         auto P = prs_test::polygon_or_null(ring);
         if (!P) continue;
         const int n = P->size();

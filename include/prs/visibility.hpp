@@ -97,6 +97,22 @@ class JoeSimpson {
         const long limit = 8L * (n_ + 2) + 16;
         long steps = 0;
         while (proc != FINISH) {
+            // (V3): whenever the state is LEFT (also right after V1/V2), if (s_{t-1} s_t) crosses the
+            // ray z v_n, shorten s_t onto it and scan for v_n. Checking only after a step missed an
+            // initial edge v_0 v_1 that already crosses that ray (interior angle at z smaller than
+            // the angle of v_1).
+            if (proc == LEFT && S_.size() >= 2) {
+                const Item& a = S_[S_.size() - 2];
+                const Item& b = S_.back();
+                if (less(a.alpha, theta_n_) && less(theta_n_, b.alpha)) {
+                    const Point x = line_intersection(a.p, b.p, Z_, v(n_).p);
+                    Item r = on_segment_item(a, b, x);
+                    r.alpha = theta_n_;
+                    S_.back() = r;
+                    proc = SCANB;
+                }
+            }
+            if (proc == FINISH) break;
             if (++steps > limit) fail("does not terminate");
             const int t = static_cast<int>(S_.size()) - 1;
             switch (proc) {
@@ -236,18 +252,6 @@ class JoeSimpson {
                     break;
                 }
                 case FINISH: break;
-            }
-            // (V3): after LEFT, if (s_{t-1} s_t) crosses the ray z v_n, shorten s_t onto it.
-            if (proc == LEFT && S_.size() >= 2) {
-                const Item& a = S_[S_.size() - 2];
-                const Item& b = S_.back();
-                if (less(a.alpha, theta_n_) && less(theta_n_, b.alpha)) {
-                    const Point x = line_intersection(a.p, b.p, Z_, v(n_).p);
-                    Item r = on_segment_item(a, b, x);
-                    r.alpha = theta_n_;
-                    S_.back() = r;
-                    proc = SCANB;
-                }
             }
         }
         VisibilityPolygon out;
