@@ -74,6 +74,20 @@ int main() {
                 else labels = false;
             }
             check(labels, name + ": chain points labelled with their vertex or edge");
+            // Order: the chain runs counterclockwise around z, its polar angle measured from
+            // z->s_0 never decreasing (a segment along a sight line keeps it), and no point
+            // repeats. Callers walk the chain in this order.
+            {
+                const Point& Zp = P->vertex(z);
+                detail::AngleFrom cmp{detail::direction(Zp, V.chain.front().p)};
+                bool ordered = true;
+                for (size_t k = 0; k + 1 < V.chain.size(); ++k) {
+                    const Point& a = V.chain[k].p;
+                    const Point& b = V.chain[k + 1].p;
+                    if (a == b || cmp.less(detail::direction(Zp, b), detail::direction(Zp, a))) ordered = false;
+                }
+                check(ordered, name + ": chain in counterclockwise order around " + std::to_string(z));
+            }
             // Visible vertices.
             std::set<int> in_chain, brute;
             for (const auto& s : V.chain)

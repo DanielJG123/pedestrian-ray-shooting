@@ -28,7 +28,7 @@ prs::Hit h = room.shoot(prs::Point(prs::Rational(1, 2), 2), prs::Point(1, -2));
 bool visible = room.segment_inside(prs::Point(0, 0), prs::Point(4, 1));
 ```
 
-Build and test (requires CMake 3.16+, a C++17 compiler and GMP with its C++ interface):
+Build and test (requires CMake 3.18+, a C++17 compiler and GMP with its C++ interface):
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release

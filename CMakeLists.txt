@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.18)  # find_path(... REQUIRED) needs 3.18
 project(pedestrian_ray_shooting VERSION 0.1.0 LANGUAGES CXX)
 
 option(PRS_BUILD_TESTS "Build the tests" ON)
