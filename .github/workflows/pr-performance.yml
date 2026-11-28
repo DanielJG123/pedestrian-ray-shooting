@@ -1,0 +1,49 @@
+name: PR performance
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # The PR merge snapshot has the harness even if the head predates its addition.
+      - name: Check out benchmark harness
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: harness
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: head
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+      - name: Install GMP
+        run: sudo apt-get update && sudo apt-get install -y libgmp-dev
+      - name: Compare builds and queries
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          mkdir -p results
+          for revision in base head; do
+            g++ -std=c++17 -O3 -DNDEBUG -I"$revision/include" -Iharness/tests \
+              harness/tools/benchmark_pr.cpp -o "results/$revision" -lgmpxx -lgmp
+          done
+          python3 harness/tools/compare_pr_benchmark.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pr-performance
+          path: |
+            results/*.csv
+            results/environment.txt
