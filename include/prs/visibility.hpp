@@ -14,16 +14,25 @@
 // open interior of P. The result is the visibility polygon z, s_0, ..., s_t, whose
 // points are polygon vertices or points on polygon edges.
 //
-// Requirement (the report's assumption V0): no two vertices other than z have the same
-// polar angle around z, i.e. z is not collinear with two other vertices. Under the
-// general-position assumption of Choi, Lee and Ahn this always holds.
-// `visibility_general_position` checks it in O(n log n).
+// The report's algorithm assumes V0: no two vertices other than z have the same polar angle
+// around z, i.e. z is not collinear with two other vertices. `visibility_general_position`
+// checks it in O(n log n). Where V0 fails, a separate exact algorithm is used instead
+// (`detail::visibility_general`, O(n^2)): a sweep over the directions from z to the vertices,
+// with one first-hit query per angular gap. `VisibilityMode` chooses: by default the check
+// decides per viewpoint.
+//
+// Without V0, several vertices can lie on one ray from z. Visibility stays strict: a vertex
+// behind a nearer boundary point on its ray is not visible. The chain is the boundary of the
+// closure of the visible region: a ray from z that grazes a vertex continues along the ray to
+// the next boundary point, and the vertices met on that stretch are chain points marked
+// `hidden` (on the region's boundary, but not visible). Under V0 no chain point is hidden.
 #pragma once
 
 #include "polygon.hpp"
 #include "triangulation.hpp"  // detail::AngleFrom
 
 #include <algorithm>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -34,6 +43,16 @@ struct VisibilityPoint {
     Point p;
     int vertex = -1;  // stored polygon vertex, or -1
     int edge = -1;    // stored polygon edge (i -> i+1) containing p when it is not a vertex
+    // A vertex on the chain that is not visible from z: the open segment from z to it meets
+    // the boundary first (a nearer vertex on the same ray). Only where V0 fails.
+    bool hidden = false;
+};
+
+// How visibility_from_vertex treats assumption V0.
+enum class VisibilityMode {
+    Auto,                   // check V0 at z: Joe and Simpson if it holds, the general algorithm if not
+    AssumeGeneralPosition,  // Joe and Simpson without the check; unchecked: the caller guarantees V0
+    General,                // the general algorithm always (any simple polygon, O(n^2))
 };
 
 struct VisibilityPolygon {
@@ -408,11 +427,139 @@ class JoeSimpson {
     long scanned_ = 0;
 };
 
+// Visibility polygon from vertex z of any simple polygon, without V0 (O(n^2)). The
+// directions from z to the other vertices in the closed interior angle at z are sorted
+// counterclockwise from z->v_0, with equal directions merged. Between two consecutive
+// directions no vertex is seen, so one edge is the first hit there: it is found with a ray
+// along a direction strictly between them. At each direction, the first-hit edges of the gap
+// before and of the gap after meet the ray at the points `before` and `after` (at the ends:
+// v_0 and v_n themselves). If they coincide the boundary passes there (a chain point if it is
+// a vertex); if not, the boundary of the visible region runs along the ray from one to the
+// other, through any vertices on that stretch.
+inline VisibilityPolygon visibility_general(const SimplePolygon& P, int z) {
+    const int n = P.size();
+    const Point& Z = P.vertex(z);
+    const int first = P.next(z), last = P.prev(z);
+    const AngleFrom cmp{direction(Z, P.vertex(first))};
+    const Point d_last = direction(Z, P.vertex(last));
+    // Explicit Rational results: an auto return would be a gmpxx expression over temporaries.
+    auto cross = [](const Point& u, const Point& v) -> Rational { return u.x * v.y - u.y * v.x; };
+    auto dot = [](const Point& u, const Point& v) -> Rational { return u.x * v.x + u.y * v.y; };
+    auto same_direction = [&](const Point& u, const Point& v) { return sgn(cross(u, v)) == 0 && sgn(dot(u, v)) > 0; };
+    VisibilityPolygon out;
+    out.viewpoint = z;
+    std::vector<Point> dirs;
+    for (int w = 0; w < n; ++w)
+        if (w != z) {
+            const Point d = direction(Z, P.vertex(w));
+            if (!cmp.less(d_last, d)) dirs.push_back(d);  // in the closed interior angle at z
+        }
+    std::sort(dirs.begin(), dirs.end(), [&](const Point& a, const Point& b) { return cmp.less(a, b); });
+    std::vector<Point> D;
+    for (const Point& d : dirs)
+        if (D.empty() || !same_direction(D.back(), d)) D.push_back(d);
+    // The nearest point of edge e on the ray from Z along d: its parameter t > 0 (the point is
+    // Z + t d), or none. Edges at z are not considered.
+    auto hit = [&](int e, const Point& d) -> std::optional<Rational> {
+        if (e == z || P.next(e) == z) return std::nullopt;
+        const Point& A = P.vertex(e);
+        const Point E = direction(A, P.vertex(P.next(e)));
+        const Point AZ = direction(Z, A);
+        const Rational den = cross(d, E);
+        if (sgn(den) == 0) {  // parallel: a contact only along the ray, at the nearer endpoint
+            if (sgn(cross(AZ, d)) != 0) return std::nullopt;
+            std::optional<Rational> best;
+            for (const Point& q : {A, P.vertex(P.next(e))}) {
+                const Rational t = dot(direction(Z, q), d) / dot(d, d);
+                if (sgn(t) > 0 && (!best || t < *best)) best = t;
+            }
+            return best;
+        }
+        const Rational t = cross(AZ, E) / den, u = cross(AZ, d) / den;
+        if (sgn(t) <= 0 || sgn(u) < 0 || u > 1) return std::nullopt;
+        return t;
+    };
+    auto first_edge = [&](const Point& d) {
+        int best = -1;
+        Rational bt;
+        for (int e = 0; e < n; ++e) {
+            ++out.edges_scanned;
+            if (const auto t = hit(e, d); t && (best < 0 || *t < bt)) best = e, bt = *t;
+        }
+        if (best < 0) throw DegenerateInput("visibility from vertex " + std::to_string(z) + ": no edge meets a ray");
+        return best;
+    };
+    // The point of edge e's line on the ray along d (e meets the ray there, at the gap's end).
+    auto on_ray = [&](int e, const Point& d) {
+        const Point& A = P.vertex(e);
+        const Point E = direction(A, P.vertex(P.next(e)));
+        const Rational t = cross(direction(Z, A), E) / cross(d, E);
+        return Point(Z.x + t * d.x, Z.y + t * d.y);
+    };
+    auto labelled = [&](const Point& q, int e) {
+        VisibilityPoint s;
+        s.p = q;
+        if (q == P.vertex(e)) s.vertex = e;
+        else if (q == P.vertex(P.next(e))) s.vertex = P.next(e);
+        else s.edge = e;
+        return s;
+    };
+    auto vertex_point = [&](int w) {
+        VisibilityPoint s;
+        s.p = P.vertex(w);
+        s.vertex = w;
+        return s;
+    };
+    std::vector<int> gap;  // the first edge hit between D[i] and D[i + 1]
+    for (size_t i = 0; i + 1 < D.size(); ++i) {
+        const Point &u = D[i], &v = D[i + 1];
+        const Point mid = sgn(cross(u, v)) > 0 ? Point(u.x + v.x, u.y + v.y) : Point(-u.y, u.x);  // strictly between
+        gap.push_back(first_edge(mid));
+    }
+    auto& chain = out.chain;
+    auto emit = [&](const VisibilityPoint& s) {
+        if (chain.empty() || !(chain.back().p == s.p)) chain.push_back(s);
+    };
+    for (size_t i = 0; i < D.size(); ++i) {
+        const Point& d = D[i];
+        const VisibilityPoint before = i == 0 ? vertex_point(first) : labelled(on_ray(gap[i - 1], d), gap[i - 1]);
+        const VisibilityPoint after = i + 1 == D.size() ? vertex_point(last) : labelled(on_ray(gap[i], d), gap[i]);
+        if (before.p == after.p) {  // the boundary passes here: a chain point only at a vertex
+            if (before.vertex >= 0) emit(before);
+            continue;
+        }
+        emit(before);
+        // Along the ray from `before` to `after`: the vertices strictly between, in that order.
+        const Rational t0 = dot(direction(Z, before.p), d), t1 = dot(direction(Z, after.p), d);
+        std::vector<std::pair<Rational, int>> between;
+        for (int w = 0; w < n; ++w) {
+            if (w == z || !same_direction(direction(Z, P.vertex(w)), d)) continue;
+            const Rational t = dot(direction(Z, P.vertex(w)), d);
+            if ((t0 < t && t < t1) || (t1 < t && t < t0)) between.emplace_back(t, w);
+        }
+        std::sort(between.begin(), between.end());
+        if (t1 < t0) std::reverse(between.begin(), between.end());
+        for (const auto& [t, w] : between) emit(vertex_point(w));
+        emit(after);
+    }
+    // Hidden vertices: a nearer contact with the boundary on the vertex's own ray.
+    for (auto& s : chain) {
+        if (s.vertex < 0 || s.vertex == first || s.vertex == last) continue;
+        const Point d = direction(Z, s.p);  // the vertex is at t = 1 on this ray
+        for (int e = 0; e < n && !s.hidden; ++e)
+            if (const auto t = hit(e, d); t && *t < 1) s.hidden = true;
+    }
+    return out;
+}
+
 }  // namespace detail
 
-// Visibility polygon from stored polygon vertex z (O(n)).
-inline VisibilityPolygon visibility_from_vertex(const SimplePolygon& P, int z) {
+// Visibility polygon from stored polygon vertex z: O(n) by Joe and Simpson where V0 holds,
+// O(n^2) by the general algorithm where it does not (VisibilityMode).
+inline VisibilityPolygon visibility_from_vertex(const SimplePolygon& P, int z, VisibilityMode mode = VisibilityMode::Auto) {
     if (z < 0 || z >= P.size()) throw std::out_of_range("prs: vertex index");
+    if (mode == VisibilityMode::General || (mode == VisibilityMode::Auto && !visibility_general_position(P, z)))
+        return detail::visibility_general(P, z);
     detail::JoeSimpson js(P, z);
     return js.run();
 }

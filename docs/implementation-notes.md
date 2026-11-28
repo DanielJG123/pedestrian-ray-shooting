@@ -195,9 +195,37 @@ with formula (1.1) from the sign of each turn. Intersection points are exact rat
 
 A configuration outside the report's assumptions raises `DegenerateInput`, for example
 a scan reaching the last edge without exiting. No such configuration occurred in the
-tests. Viewpoints collinear with two other vertices are excluded, as in the report's
-assumption (V0). The report's 1985 companion describes the extra cases for its
+tests where the report's assumption (V0) holds: no two vertices other than the viewpoint are
+collinear with it. The report's 1985 companion describes the extra cases for its
 Algorithm 2; they are not implemented.
+
+**Viewpoints where V0 fails** (issue #1) use a separate algorithm, `detail::visibility_general`,
+in O(n^2), rather than extending Algorithm 1's case analysis:
+1. Sort the directions from z to the other vertices in the closed interior angle at z,
+   counterclockwise from z→v_0, merging equal directions.
+2. Between two consecutive directions no vertex is seen, so one edge is the first hit: found
+   with an exact first-hit test along a direction strictly between them (their sum, or a
+   quarter turn when they are at least pi apart).
+3. At each direction, the first-hit edges of the gaps before and after meet the ray at
+   `before` and `after` (v_0 and v_n at the ends). If they coincide the boundary passes there,
+   a chain point only at a vertex. Otherwise the chain runs along the ray from one to the
+   other, through the vertices on that stretch in order of distance.
+4. A chain vertex with a nearer boundary point on its own ray is marked `hidden`: on the
+   boundary of the visible region's closure, but not visible (the strict definition).
+
+`VisibilityMode` chooses per call: `Auto` checks V0 (O(n log n)), `AssumeGeneralPosition`
+runs Algorithm 1 without the check, and `General` runs the general algorithm.
+
+**Tests** (`test_visibility`):
+- The corpus now includes histogram and lattice polygons and two floor plans: 4,357
+  viewpoints, 151 of them violating V0, with 126 hidden chain points.
+- Every viewpoint is checked against the brute force: visible vertices, labels, order,
+  monotonicity along each sight line, and the first boundary point along random directions
+  and directions through every vertex.
+- On the 4,206 viewpoints where V0 holds, the general algorithm gives exactly Algorithm 1's
+  chain.
+- Planted bugs: never marking vertices hidden gives 77 failures, stopping at the first
+  vertex on a sight line 3,604, and listing a sight line's vertices in the wrong direction 2.
 
 ## 10. Preprocessing cost
 
