@@ -40,8 +40,12 @@ The implementation:
 - then ear-clips the small core polygon formed by the apexes, the Steiner points and
   the vertices of straight chains, requiring counterclockwise triangles.
 
-The first t that passes is used. If none passes within 80 halvings, the build raises
-`DegenerateInput`; this has not happened in any test. The certificate does not depend
+The first t that passes is used. If none passes within 80 + 8B halvings, where B is the
+largest bit size of a vertex coordinate (numerator plus denominator), the build raises
+`DegenerateInput`. A fixed cap of 80 was too small for valid inputs with large
+denominators: an exact affine squeeze of a six-vertex polygon by 2^78 needed 81 halvings,
+and by 2^192 needed 195 (review, issue #3). How close the Steiner point must come depends on
+the input's separation, at least 2^-O(B). The certificate does not depend
 on this search: whatever the placement, an invalid mesh is rejected.
 
 The paper's special cases are handled as follows:
@@ -115,6 +119,9 @@ ambiguous.
   - The root has two chains not leading to a given descendant, and both are paired
     with it.
   - When a pair of chains admits two outer common tangents, both are used.
+  - A side can have several supporting pairs (when the chains share a vertex). If the one
+    found first is not admissible, every supporting pair on that side is tried and the
+    first admissible one is used (review, issue #3: a pair outside P hid an admissible one).
   - The j-th ancestor with any admissible tangent (counted from the lowest) gives
     weight 2^−j to each of its tangent vertices on C. Each tangent also gives
     4^(i−j) to its vertex on the ancestor's chain.

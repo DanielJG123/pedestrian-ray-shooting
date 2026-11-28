@@ -15,7 +15,8 @@
 // points are polygon vertices or points on polygon edges.
 //
 // The report's algorithm assumes V0: no two vertices other than z have the same polar angle
-// around z, i.e. z is not collinear with two other vertices. `visibility_general_position`
+// around z (on one ray from z; two vertices on opposite sides of z, collinear with it, do not
+// violate it). `visibility_general_position`
 // checks it in O(n log n). Where V0 fails, a separate exact algorithm is used instead
 // (`detail::visibility_general`, O(n^2)): a sweep over the directions from z to the vertices,
 // with one first-hit query per angular gap. `VisibilityMode` chooses: by default the check
@@ -44,7 +45,9 @@ struct VisibilityPoint {
     int vertex = -1;  // stored polygon vertex, or -1
     int edge = -1;    // stored polygon edge (i -> i+1) containing p when it is not a vertex
     // A vertex on the chain that is not visible from z: the open segment from z to it meets
-    // the boundary first (a nearer vertex on the same ray). Only where V0 fails.
+    // the boundary first (a nearer vertex on the same ray). Only where V0 fails. z's two
+    // neighbours are chain end points with hidden = false, although the open segments to
+    // them are edges, not in the open interior.
     bool hidden = false;
 };
 
@@ -63,7 +66,8 @@ struct VisibilityPolygon {
     long edges_scanned = 0;
 };
 
-// True when no two vertices other than z are collinear with z (assumption V0).
+// True when no two vertices other than z have the same polar angle around z (assumption V0:
+// the same direction from z, not only collinear with it).
 inline bool visibility_general_position(const SimplePolygon& P, int z) {
     const Point& Z = P.vertex(z);
     std::vector<int> others;

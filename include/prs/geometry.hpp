@@ -16,6 +16,8 @@ namespace prs {
 
 using Rational = mpq_class;
 
+// Exact coordinates, canonical (GMP's requirement for mpq_class operands). The constructor
+// canonicalizes; code assigning x or y directly must assign canonical values.
 struct Point {
     Rational x, y;
     Point() = default;

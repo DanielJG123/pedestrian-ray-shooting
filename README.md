@@ -46,22 +46,34 @@ pass `-DCMAKE_PREFIX_PATH=C:/msys64/mingw64`.
 | `RayShooter(ring, options)` | Builds the structure. The ring is a list of `(x, y)` doubles or exact `prs::Point`s, in either orientation, without holes. |
 | `shoot(source, direction)` | `Hit` for a ray from any point of the closed polygon. |
 | `shoot_from_vertex(i, direction)` | Same, from input vertex `i`, with no point location. |
-| `segment_inside(a, b)` | Whether the closed segment lies in the closed polygon. |
+| `segment_inside(a, b)` | Whether the closed segment lies in the closed polygon (false if either endpoint is outside, in either order). |
 
 A `Hit` gives:
 - `t`, an exact rational: the foot is `source + t·direction`;
 - the `foot` point;
 - `kind` and `index`: the input edge whose relative interior the ray leaves through,
   or the input vertex where it leaves;
-- `faces_visited`, the length of the walk.
+- `faces_visited`, the length of the walk: the faces entered and the mesh edges travelled
+  along.
 
 Indices always refer to the caller's ring, even when the input is clockwise.
+
+`Point(x, y)` stores its coordinates in canonical form (GMP's requirement for exact
+rationals). If you assign the public fields `x` and `y` directly, assign canonical values
+(call `canonicalize()` on a `Rational` built from a numerator and denominator).
+
+Query cost: a ray from a vertex or an edge walks O(log n) triangles. A ray from an arbitrary
+point first locates it with a randomized search structure, built with a fixed seed. A point
+exactly on the vertical line through a mesh vertex can take a slower exact fallback that
+scans faces, O(n) at worst (docs/implementation-notes.md).
 
 ### Algebraic coordinates
 
 `prs::FieldRayShooter<FT>` (header `prs/field_ray_shooter.hpp`) shoots rays whose source
 and direction have coordinates in any exact ordered field `FT` constructible from
-`prs::Rational`, for example real algebraic numbers.
+`prs::Rational`, for example real algebraic numbers. `FT` needs `+`, `-` (binary and
+unary), `*`, `/`, an ADL `sgn`, and a default constructor (the walker value-initializes
+its coordinates).
 - **Calls:** `shoot_from_edge(e, sx, sy, dx, dy)` for a source on the closed input edge
   `e`, and `shoot_from_vertex(i, dx, dy)`.
 - **Cost:** the source's edge or vertex is given, so there is no point location. A query
@@ -75,15 +87,19 @@ and direction have coordinates in any exact ordered field `FT` constructible fro
 ### Visibility polygons
 
 `prs::visibility_from_vertex(polygon, z)` (header `prs/visibility.hpp`) computes the
-visibility polygon from a polygon vertex in O(n) time. It follows Algorithm 1 of Joe and
-Simpson (1987), the corrected form of Lee's algorithm, transcribed procedure by
-procedure from the authors' technical report.
+visibility polygon from a polygon vertex. It follows Algorithm 1 of Joe and Simpson
+(1987), the corrected form of Lee's algorithm, transcribed procedure by procedure from
+the authors' technical report; that pass is O(n). The default mode first checks its
+assumption V0 with a sort, O(n log n) (see Modes below).
 - **Output:** the boundary chain from the vertex's successor to its predecessor. Each
   point is labelled as a polygon vertex or a point on a polygon edge.
 - **Visibility:** v is visible when the open segment from the viewpoint to v lies in the
-  open interior, as in the paper.
-- **Collinear vertices:** Joe and Simpson assume that no two other vertices are collinear
-  with the viewpoint (V0). Where V0 fails, a separate exact algorithm (O(n^2)) is used: it
+  open interior, as in the paper. The viewpoint's two neighbours are on the chain as its
+  end points with `hidden = false`, although the open segments to them are edges: code
+  that reads `vertex >= 0 && !hidden` as the strictly visible set must leave them out.
+- **Collinear vertices:** Joe and Simpson assume that no two other vertices have the same
+  polar angle around the viewpoint (V0). Two vertices on opposite sides of it (on one line,
+  at angles pi apart) do not violate V0. Where V0 fails, a separate exact algorithm (O(n^2)) is used: it
   sweeps the directions from the viewpoint to the vertices, with one first-hit query per
   angular gap. A vertex behind a nearer vertex on its sight line is not visible; the chain
   then follows the sight line past the nearer vertex, and the vertices met on that stretch
@@ -169,7 +185,9 @@ Every component has an independent exact check (`tests/`, run by `ctest`):
 - **Polygon input:** the simplicity sweep is compared with an O(n²) check on 3,500
   random polygons.
 - **Shortest paths:** geodesics are compared with Dijkstra on the exact visibility
-  graph: 84,000 vertex pairs, including rectilinear and grid-snapped polygons.
+  graph: 84,000 vertex pairs, including rectilinear and grid-snapped polygons. The
+  visibility graph is exact; the path lengths are compared in floating point, to a
+  relative 1e-9, so this checks the hops exactly and the length optimality approximately.
 - **Triangulation certificate:** every Steiner triangulation passes one, checked
   exactly. Faces are counterclockwise, or flat with an interior middle vertex. Every
   polygon edge appears once, and the mesh is a disk. Vertex links are single fans, and
@@ -197,15 +215,19 @@ Every component has an independent exact check (`tests/`, run by `ctest`):
 - **Stabbing bound:** in convex polygons every chord crosses at most 2 log₂ n + 1
   triangles; other families are checked against 8 log₂ n + 8.
 
-`PRS_TEST_SCALE=k ctest` multiplies the number of random inputs by k. Continuous
-integration runs the default suite on every push and a 4× run weekly.
+`PRS_TEST_SCALE=k ctest` multiplies the number of random inputs by k (in every test that
+generates them). Continuous integration runs the default suite on every push and a 4× run
+weekly. The random generators (`tests/polygons.hpp`) use standard-library distributions,
+which differ between toolchains: a generator name and seed identify a polygon only on one
+toolchain; write out the ring to replay a failure elsewhere.
 
 ## Performance
 
 `tools/stabbing_benchmark.cpp` counts the triangles a ray crosses, from polygon
 vertices toward other vertices
-([data](docs/benchmarks/stabbing.csv); g++ 16.2 -O2, Windows 11). In convex polygons
-every such ray crosses the polygon:
+([data](docs/benchmarks/stabbing.csv); g++ 16.2 -O2, Windows 11; 400 sampled rays per
+polygon, the tool's default, up to n = 16,384). The columns are maxima over those sampled
+rays, not over every chord. In convex polygons every such ray crosses the polygon:
 
 | n | ordinary triangulation, worst ray | Hershberger–Suri, worst ray | build (s) |
 |---:|---:|---:|---:|
