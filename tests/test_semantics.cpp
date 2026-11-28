@@ -76,5 +76,23 @@ int main() {
         threw = true;
     }
     check(threw, "zero direction rejected");
+    // Review (issue #3): an outside endpoint gives false in either order, without throwing.
+    {
+        bool a = true, b = true, ok = true;
+        try {
+            a = rect.segment_inside(Point(-1, 1), Point(1, 1));
+            b = rect.segment_inside(Point(1, 1), Point(-1, 1));
+        } catch (const std::exception&) {
+            ok = false;
+        }
+        check(ok && !a && !b, "segment_inside with an outside first endpoint");
+        check(!rect.segment_inside(Point(-1, 1), Point(-1, 1)), "segment_inside of an outside point");
+    }
+    // Review (issue #3): a walk starting along an edge counts that edge.
+    {
+        const RayShooter sq(prs_test::Ring{{0, 0}, {4, 0}, {4, 3}, {0, 3}});
+        const Hit h = sq.shoot(Point(4, 1), Point(0, 1));
+        check(h.t == 2 && h.faces_visited >= 1, "a walk along an edge counts it");
+    }
     return prs_test::report("test_semantics");
 }
