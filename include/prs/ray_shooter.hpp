@@ -8,7 +8,8 @@
 // Query cost: one point location and a walk that crosses O(log n) triangles. Space O(n).
 // The point location is a randomized search structure built with a fixed seed (expected
 // O(log n) over random insertion orders); a source on the vertical line through a mesh
-// vertex can take an exact fallback that scans faces, O(n) at worst. Rays from a vertex
+// vertex takes an exact fallback, a search of a bounding-box tree over the faces (built on
+// first use; it can still test O(n) faces at worst, issue #15). Rays from a vertex
 // (shoot_from_vertex) or from an edge need no point location.
 #pragma once
 
@@ -17,8 +18,11 @@
 #include "walk.hpp"
 #include "weights.hpp"
 
+#include <algorithm>
+#include <atomic>
 #include <initializer_list>
 #include <memory>
+#include <mutex>
 #include <optional>
 
 namespace prs {
@@ -44,6 +48,16 @@ struct Options {
     bool tangents_at_all_levels = false;
     // Run the O(n log n) exact simplicity check on the input.
     bool check_simple = true;
+    // Point location's degenerate fallback (a source on the vertical line through a mesh
+    // vertex) searches a bounding-box tree over the proper faces, built on first use, instead
+    // of scanning every face (issue #15). The same face either way; false is the reference.
+    bool index_fallback = true;
+};
+
+// Counts of point location's degenerate fallback (diagnostics; safe under concurrent queries).
+struct LocateStats {
+    long fallbacks = 0;     // queries that took the fallback
+    long faces_tested = 0;  // exact containment tests it made
 };
 
 class RayShooter {
@@ -108,6 +122,7 @@ class RayShooter {
     const Mesh& mesh() const { return steiner_->mesh; }
     const GeodesicDecomposition& decomposition() const { return *D_; }
     const WeightStats& weight_stats() const { return wstats_; }
+    LocateStats locate_stats() const { return {index_->fallbacks.load(), index_->faces_tested.load()}; }
 
    private:
     static void require_direction(const Point& d) {
@@ -132,6 +147,115 @@ class RayShooter {
         }
         locator_ = std::make_unique<PointLocator>(*P_);
         walker_ = std::make_unique<MeshWalker<Rational>>(steiner_->mesh);
+        index_ = std::make_unique<FaceIndex>();
+        index_->enabled = opt.index_fallback;
+    }
+
+    // A bounding-box tree over the proper faces, for the fallback (issue #15). Exact Rational
+    // boxes; built once, on the first fallback (std::call_once), and never changed after, so
+    // concurrent queries can share it. Held by pointer so that RayShooter stays movable.
+    struct FaceIndex {
+        struct Node {
+            Rational x0, y0, x1, y1;    // closed box
+            int left = -1, right = -1;  // children, or -1 at a leaf
+            int begin = 0, end = 0;     // a leaf's range in `faces`
+        };
+        bool enabled = true;
+        std::once_flag once;
+        std::vector<Node> nodes;
+        std::vector<int> faces;
+        std::atomic<long> fallbacks{0}, faces_tested{0};
+
+        void build(const Mesh& M) {
+            for (int f = 0; f < static_cast<int>(M.face.size()); ++f)
+                if (!M.flat[f]) faces.push_back(f);
+            if (!faces.empty()) make(M, 0, static_cast<int>(faces.size()));
+        }
+        // The node for faces[b, e): a leaf of up to 4 faces, else split at the median of the
+        // faces' box centres along the longer side (exactly: lo + hi, twice the centre).
+        int make(const Mesh& M, int b, int e) {
+            Node nd;
+            bool first = true;
+            for (int i = b; i < e; ++i)
+                for (int v : M.face[static_cast<size_t>(faces[static_cast<size_t>(i)])]) {
+                    const Point& p = M.point[static_cast<size_t>(v)];
+                    if (first || p.x < nd.x0) nd.x0 = p.x;
+                    if (first || p.x > nd.x1) nd.x1 = p.x;
+                    if (first || p.y < nd.y0) nd.y0 = p.y;
+                    if (first || p.y > nd.y1) nd.y1 = p.y;
+                    first = false;
+                }
+            const int id = static_cast<int>(nodes.size());
+            const bool by_x = nd.x1 - nd.x0 >= nd.y1 - nd.y0;
+            nodes.push_back(nd);
+            if (e - b <= 4) {
+                nodes[static_cast<size_t>(id)].begin = b;
+                nodes[static_cast<size_t>(id)].end = e;
+                return id;
+            }
+            std::vector<std::pair<Rational, int>> keyed;
+            for (int i = b; i < e; ++i) {
+                const int f = faces[static_cast<size_t>(i)];
+                Rational lo, hi;
+                bool any = false;
+                for (int v : M.face[static_cast<size_t>(f)]) {
+                    const Rational& c = by_x ? M.point[static_cast<size_t>(v)].x : M.point[static_cast<size_t>(v)].y;
+                    if (!any || c < lo) lo = c;
+                    if (!any || c > hi) hi = c;
+                    any = true;
+                }
+                keyed.emplace_back(Rational(lo + hi), f);
+            }
+            const size_t half = keyed.size() / 2;
+            std::nth_element(keyed.begin(), keyed.begin() + static_cast<long>(half), keyed.end());
+            for (size_t i = 0; i < keyed.size(); ++i) faces[static_cast<size_t>(b) + i] = keyed[i].second;
+            const int mid = b + static_cast<int>(half);
+            const int l = make(M, b, mid), r = make(M, mid, e);
+            nodes[static_cast<size_t>(id)].left = l;
+            nodes[static_cast<size_t>(id)].right = r;
+            return id;
+        }
+    };
+
+    // The first proper face, in index order, whose closure contains q (exact orientation
+    // tests); -1 if none. With the index only faces whose boxes contain q are tested, and the
+    // smallest index among those that contain q is the scan's answer.
+    int fallback_face(const Point& q) const {
+        const Mesh& M = mesh();
+        FaceIndex& X = *index_;
+        X.fallbacks.fetch_add(1, std::memory_order_relaxed);
+        long tested = 0;
+        auto contains = [&](int f) {
+            ++tested;
+            for (int k = 0; k < 3; ++k)
+                if (orient(M.point[M.face[f][k]], M.point[M.face[f][(k + 1) % 3]], q) < 0) return false;
+            return true;
+        };
+        int best = -1;
+        if (!X.enabled) {
+            for (int f = 0; f < static_cast<int>(M.face.size()) && best < 0; ++f)
+                if (!M.flat[f] && contains(f)) best = f;
+        } else {
+            std::call_once(X.once, [&] { X.build(M); });
+            std::vector<int> stack;
+            if (!X.nodes.empty()) stack.push_back(0);
+            while (!stack.empty()) {
+                const auto& nd = X.nodes[static_cast<size_t>(stack.back())];
+                stack.pop_back();
+                if (q.x < nd.x0 || q.x > nd.x1 || q.y < nd.y0 || q.y > nd.y1) continue;
+                if (nd.left < 0) {
+                    for (int i = nd.begin; i < nd.end; ++i) {
+                        const int f = X.faces[static_cast<size_t>(i)];
+                        if ((best < 0 || f < best) && contains(f)) best = f;
+                    }
+                } else {
+                    stack.push_back(nd.left);
+                    stack.push_back(nd.right);
+                }
+            }
+        }
+        X.faces_tested.fetch_add(tested, std::memory_order_relaxed);
+        return best;
     }
 
     // Walks from the polygon edge below `q` to `q`, starting at generic points of that edge
@@ -153,20 +277,12 @@ class RayShooter {
                 if (!r.aligned) return r;
             }
         }
-        // Degenerate fallback (zero-width trapezoid, or every start aligned): exact scan.
+        // Degenerate fallback (zero-width trapezoid, or every start aligned): the first proper
+        // face containing q, from the face index (or an exact scan).
         RayHit<Rational> r;
-        const Mesh& M = mesh();
-        for (int f = 0; f < static_cast<int>(M.face.size()); ++f) {
-            if (M.flat[f]) continue;
-            bool in = true;
-            for (int k = 0; k < 3 && in; ++k)
-                in = orient(M.point[M.face[f][k]], M.point[M.face[f][(k + 1) % 3]], q) >= 0;
-            if (in) {
-                r.located_face = f;
-                return r;
-            }
-        }
-        throw std::logic_error("prs: point location failed");
+        r.located_face = fallback_face(q);
+        if (r.located_face < 0) throw std::logic_error("prs: point location failed");
+        return r;
     }
 
     Hit finish(const RayHit<Rational>& r, const Point& s, const Point& d) const {
@@ -186,6 +302,7 @@ class RayShooter {
     std::unique_ptr<SteinerTriangulation> steiner_;
     std::unique_ptr<PointLocator> locator_;
     std::unique_ptr<MeshWalker<Rational>> walker_;
+    std::unique_ptr<FaceIndex> index_;
     WeightStats wstats_;
 };
 

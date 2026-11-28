@@ -1,7 +1,9 @@
 // Point location: the trapezoidal map classifies points as outside, on a vertex, on an
-// edge, or above an edge, consistently with exact containment.
+// edge, or above an edge, consistently with exact containment. Issue #15: the ray shooter's
+// degenerate fallback with the face index gives the same rays as the exact scan.
 #include "check.hpp"
 #include "prs/point_location.hpp"
+#include "prs/ray_shooter.hpp"
 
 using namespace prs;
 using prs_test::check;
@@ -60,6 +62,66 @@ int main() {
                 }
             }
         }
+    }
+    // Issue #15: sources on the vertical lines through mesh points (where the fallback runs),
+    // on rectilinear and grid polygons and the review's cross; rays from the indexed and the
+    // scanning shooter must be identical, and the fallback must actually run.
+    {
+        long rays = 0;
+        LocateStats with, without;
+        std::vector<std::pair<std::string, std::vector<Point>>> rings;
+        rings.emplace_back("cross", std::vector<Point>{{1, 0}, {2, 0}, {2, 1}, {3, 1}, {3, 2}, {2, 2},
+                                                       {2, 3}, {1, 3}, {1, 2}, {0, 2}, {0, 1}, {1, 1}});
+        for (unsigned seed = 1; seed <= 4; ++seed) {
+            std::vector<Point> h, l;
+            for (const auto& [x, y] : prs_test::histogram(10 + 3 * static_cast<int>(seed), seed)) h.emplace_back(exact(x), exact(y));
+            for (const auto& [x, y] : prs_test::lattice(30, seed, 8)) l.emplace_back(exact(x), exact(y));
+            rings.emplace_back("histogram " + std::to_string(seed), h);
+            rings.emplace_back("lattice " + std::to_string(seed), l);
+        }
+        for (const auto& [name, ring] : rings) {
+            std::unique_ptr<RayShooter> fast, scan;
+            try {
+                Options o;
+                fast = std::make_unique<RayShooter>(ring, o);
+                o.index_fallback = false;
+                scan = std::make_unique<RayShooter>(ring, o);
+            } catch (const std::exception&) {
+                continue;  // not a valid input (the lattice generator can repeat a vertex)
+            }
+            const Mesh& M = fast->mesh();
+            Rational miny = M.point[0].y, maxy = miny;
+            for (const auto& p : M.point) miny = std::min(miny, p.y), maxy = std::max(maxy, p.y);
+            std::vector<Point> qs;
+            for (const auto& p : M.point) {
+                qs.push_back(p);  // mesh vertices
+                for (int k = 1; k <= 7; ++k) qs.emplace_back(p.x, miny + (maxy - miny) * Rational(k, 8));  // its vertical line
+            }
+            for (const auto& F : M.face)  // points on mesh edges
+                for (int k = 0; k < 3; ++k) {
+                    const Point& a = M.point[F[k]];
+                    const Point& b = M.point[F[(k + 1) % 3]];
+                    qs.emplace_back((a.x + b.x) / 2, (a.y + b.y) / 2);
+                }
+            for (const auto& q : qs) {
+                if (!contains_closed(fast->polygon(), q)) continue;
+                for (const Point d : {Point(1, 0), Point(0, 1), Point(-1, 0), Point(0, -1), Point(exact(H(g) - 0.5), exact(H(g) - 0.5))}) {
+                    if (d.x == 0 && d.y == 0) continue;
+                    const Hit a = fast->shoot(q, d), b = scan->shoot(q, d);
+                    check(a.kind == b.kind && a.index == b.index && a.t == b.t && a.foot == b.foot && a.faces_visited == b.faces_visited,
+                          name + ": the indexed fallback gives another ray");
+                    ++rays;
+                }
+            }
+            const LocateStats x = fast->locate_stats(), y = scan->locate_stats();
+            check(x.fallbacks == y.fallbacks, name + ": the same queries take the fallback");
+            with.fallbacks += x.fallbacks, with.faces_tested += x.faces_tested;
+            without.fallbacks += y.fallbacks, without.faces_tested += y.faces_tested;
+        }
+        std::cout << "fallback: " << rays << " rays, " << with.fallbacks << " fallbacks; faces tested " << with.faces_tested
+                  << " with the index, " << without.faces_tested << " by the scan" << std::endl;
+        check(with.fallbacks > 0, "the fallback was exercised");
+        check(with.faces_tested < without.faces_tested, "the index tests fewer faces");
     }
     return prs_test::report("test_point_location");
 }
