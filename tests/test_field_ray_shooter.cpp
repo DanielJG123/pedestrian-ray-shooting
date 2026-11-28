@@ -101,7 +101,7 @@ int main() {
     std::mt19937_64 g(7);
     std::uniform_real_distribution<double> H(0.05, 0.95), U(-1, 1);
     long rational_queries = 0, field_queries = 0, field_skipped = 0, faces = 0;
-    for (const auto& [name, ring] : prs_test::corpus(30 * prs_test::scale(), 8)) {
+    for (const auto& [name, ring] : prs_test::corpus(30, 8)) {  // corpus applies the scale (review, issue #3)
         if (!prs_test::polygon_or_null(ring)) continue;
         std::unique_ptr<RayShooter> rs;
         try {

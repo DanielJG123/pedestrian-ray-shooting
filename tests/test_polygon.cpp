@@ -19,7 +19,7 @@ int main() {
     // Random "polygons" from unsorted angles are often self-intersecting.
     std::mt19937_64 g(1);
     std::uniform_real_distribution<double> U(-1, 1);
-    for (int s = 0; s < 3000; ++s) {
+    for (int s = 0; s < 3000 * prs_test::scale(); ++s) {
         prs_test::Ring r;
         const int n = 4 + s % 12;
         for (int i = 0; i < n; ++i) r.emplace_back(U(g), U(g));
@@ -38,7 +38,7 @@ int main() {
         check(sweep == simple_brute(*unchecked), "simplicity sweep vs brute force, seed " + std::to_string(s));
     }
     // Lattice inputs exercise shared x and y coordinates.
-    for (int s = 0; s < 500; ++s) {
+    for (int s = 0; s < 500 * prs_test::scale(); ++s) {
         const auto r = prs_test::lattice(5 + s % 30, s, 3 + s % 8);
         std::unique_ptr<SimplePolygon> unchecked;
         try {

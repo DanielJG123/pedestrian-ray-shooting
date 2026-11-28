@@ -36,8 +36,8 @@ int main() {
         }
         std::vector<Point> src(P.vertices());
         for (int i = 0; i < 20; ++i)  // sources on a fine grid: aligned with many vertices
-            src.emplace_back(minx + (maxx - minx) * Rational(static_cast<int>(g() % 97), 96),
-                             miny + (maxy - miny) * Rational(static_cast<int>(g() % 97), 96));
+            src.emplace_back(minx + (maxx - minx) * prs_test::frac(static_cast<long>(g() % 97), 96),
+                             miny + (maxy - miny) * prs_test::frac(static_cast<long>(g() % 97), 96));
         for (const auto& s : src) {
             if (!contains_closed(P, s)) continue;
             std::vector<Point> ds{Point(1, 0),  Point(0, 1),  Point(-1, 0), Point(0, -1),

@@ -24,8 +24,8 @@ int main() {
         for (int i = 0; i < 300; ++i)
             qs.emplace_back(minx - 1 + (maxx - minx + 2) * exact(H(g)), miny - 1 + (maxy - miny + 2) * exact(H(g)));
         for (int i = 0; i < 40; ++i)  // grid points share coordinates with vertices
-            qs.emplace_back(minx + (maxx - minx) * Rational(static_cast<int>(g() % 9), 8),
-                            miny + (maxy - miny) * Rational(static_cast<int>(g() % 9), 8));
+            qs.emplace_back(minx + (maxx - minx) * prs_test::frac(static_cast<long>(g() % 9), 8),
+                            miny + (maxy - miny) * prs_test::frac(static_cast<long>(g() % 9), 8));
         for (const auto& p : P->vertices()) qs.push_back(p);
         for (int e = 0; e < P->size(); ++e) {
             const Point& a = P->vertex(e);
