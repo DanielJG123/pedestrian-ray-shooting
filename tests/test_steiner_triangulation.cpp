@@ -10,6 +10,11 @@
 using namespace prs;
 using prs_test::check;
 
+// Issue #11 review: the public function keeps a single reference overload, so taking its
+// address (as an existing client might) remains unambiguous; this fails to compile when
+// the overload set is ambiguous.
+auto weight_builder = &prs::hershberger_suri_weights;
+
 int main() {
     long faces = 0, flats = 0, steiner = 0;
     for (const auto& [name, ring] : prs_test::corpus(300, 25)) {
@@ -166,7 +171,7 @@ int main() {
             const RayShooter r(prs_test::star(128, 7));
             check(r.weight_stats().top_levels == 1, "issue #11: a 128-gon has top_levels 1");
             check(r.mesh_builds() == 1, "issue #11: top 1 builds one mesh");
-            const ChainWeights w = hershberger_suri_weights(r.polygon(), r.decomposition(), nullptr, false);
+            const ChainWeights w = detail::hershberger_suri_weights_nullable(r.polygon(), r.decomposition(), nullptr, false);
             const SteinerTriangulation S = build_steiner_triangulation(r.polygon(), r.decomposition(), w);
             check(S.mesh.face == r.mesh().face, "issue #11: top 1 mesh matches the direct bay-weighted build");
             check(S.mesh.point == r.mesh().point, "issue #11: top 1 Steiner points match");

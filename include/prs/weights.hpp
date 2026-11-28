@@ -149,13 +149,15 @@ inline bool tangent_queries_needed(const GeodesicDecomposition& D, int top) {
 
 }  // namespace detail
 
+namespace detail {
+
 // Computes the paper's weights. `first_pass`, when non-null, is a triangulation of P
 // (any weights) used for the exact admissibility test; it may be null when no node is
 // eligible for tangent queries (issue #11). With `all_levels`, tangents are computed at
 // every level instead of the top floor(log n - 2 log log n).
-inline ChainWeights hershberger_suri_weights(const SimplePolygon& P, const GeodesicDecomposition& D,
-                                             const Mesh* first_pass, bool all_levels = false,
-                                             WeightStats* stats = nullptr) {
+inline ChainWeights hershberger_suri_weights_nullable(const SimplePolygon& P, const GeodesicDecomposition& D,
+                                                      const Mesh* first_pass, bool all_levels = false,
+                                                      WeightStats* stats = nullptr) {
     const int n = P.size();
     const int nodes = static_cast<int>(D.triangle.size());
     const int top = detail::tangent_top_levels(n, all_levels);
@@ -246,12 +248,15 @@ inline ChainWeights hershberger_suri_weights(const SimplePolygon& P, const Geode
     };
 }
 
-// Reference overload preserving the original signature for existing clients
-// (review, issue #11): forwards to the nullable pointer form above.
+}  // namespace detail
+
+// Public: the original reference signature, forwarded to the nullable detail form so that
+// the nullable variant stays out of the public overload set (review, issue #11: taking the
+// function's address must remain unambiguous).
 inline ChainWeights hershberger_suri_weights(const SimplePolygon& P, const GeodesicDecomposition& D,
                                              const Mesh& first_pass, bool all_levels = false,
                                              WeightStats* stats = nullptr) {
-    return hershberger_suri_weights(P, D, &first_pass, all_levels, stats);
+    return detail::hershberger_suri_weights_nullable(P, D, &first_pass, all_levels, stats);
 }
 
 }  // namespace prs

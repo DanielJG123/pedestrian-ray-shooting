@@ -136,13 +136,13 @@ class RayShooter {
             // gives only the root bay weights).
             const int top = detail::tangent_top_levels(P_->size(), opt.tangents_at_all_levels);
             if (!detail::tangent_queries_needed(*D_, top)) {
-                const ChainWeights w = hershberger_suri_weights(*P_, *D_, nullptr, opt.tangents_at_all_levels, &wstats_);
+                const ChainWeights w = detail::hershberger_suri_weights_nullable(*P_, *D_, nullptr, opt.tangents_at_all_levels, &wstats_);
                 steiner_ = std::make_unique<SteinerTriangulation>(build_steiner_triangulation(*P_, *D_, w));
                 ++mesh_builds_;
             } else {
                 const SteinerTriangulation first = build_steiner_triangulation(*P_, *D_, uniform_weights(*D_));
                 ++mesh_builds_;
-                const ChainWeights w = hershberger_suri_weights(*P_, *D_, &first.mesh, opt.tangents_at_all_levels, &wstats_);
+                const ChainWeights w = detail::hershberger_suri_weights_nullable(*P_, *D_, &first.mesh, opt.tangents_at_all_levels, &wstats_);
                 steiner_ = std::make_unique<SteinerTriangulation>(build_steiner_triangulation(*P_, *D_, w));
                 ++mesh_builds_;
             }
