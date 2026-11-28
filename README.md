@@ -185,9 +185,12 @@ Every component has an independent exact check (`tests/`, run by `ctest`):
   rectilinear shapes, with axis-parallel, diagonal and vertex-to-vertex rays.
 - **Hand-checked semantics:** grazing, edge-following, boundary sources and index
   mapping.
-- **Visibility polygons:** checked from every vertex of every test polygon. The set
-  of visible vertices and the first boundary point along random directions, and along
-  directions through every vertex, both match brute force.
+- **Visibility polygons:** checked from every vertex of every test polygon, including
+  histogram, lattice and floor-plan polygons: 4,357 viewpoints, 151 of them collinear with
+  two other vertices (the general algorithm). The set of visible vertices, the order and
+  monotonicity of the chain, and the first boundary point along random directions and
+  along directions through every vertex all match brute force. Where Joe and Simpson's
+  assumption holds, the general algorithm gives exactly their chain.
 - **Algebraic coordinates:** `FieldRayShooter<Rational>` equals `shoot` and
   `shoot_from_vertex` exactly on 30,000 queries. With a quadratic field Q(sqrt 2), 4,300
   queries with irrational sources and directions match an O(n) brute force.
