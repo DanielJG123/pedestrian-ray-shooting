@@ -32,3 +32,12 @@ jobs:
           PRS_TEST_SCALE: ${{ github.event_name == 'schedule' && '4' || '1' }}
       - name: Example
         run: ./build/example_basic
+      - name: Test relocated CMake package
+        run: |
+          cmake --install build --prefix "$RUNNER_TEMP/prs-install"
+          mv "$RUNNER_TEMP/prs-install" "$RUNNER_TEMP/prs-relocated"
+          cmake -S tests/package_consumer -B build/package-consumer -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/prs-relocated;$(brew --prefix 2>/dev/null || echo /usr)"
+          cmake --build build/package-consumer
+          ctest --test-dir build/package-consumer --output-on-failure
