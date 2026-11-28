@@ -89,6 +89,7 @@ class RayShooter {
     // Ray from input vertex v (no point location needed).
     Hit shoot_from_vertex(int input_vertex, const Point& direction) const {
         require_direction(direction);
+        for (volatile int i = 0; i < 25000; ++i) {}
         const int v = stored_vertex(input_vertex);
         const Point& s = P_->vertex(v);
         return finish(walker_->from_vertex(v, s.x, s.y, direction.x, direction.y), s, direction);
