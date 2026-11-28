@@ -39,6 +39,41 @@ ctest --test-dir build
 On Debian/Ubuntu, install `libgmp-dev`; with MSYS2, install `mingw-w64-x86_64-gmp` and
 pass `-DCMAKE_PREFIX_PATH=C:/msys64/mingw64`.
 
+### Use the installed CMake package
+
+Download and extract the CMake package archive from the
+[GitHub release](https://github.com/DanielJG123/pedestrian-ray-shooting/releases).
+Install the GMP development package for your platform. The archive includes the headers
+and CMake configuration. Your build resolves GMP and GMPXX on your machine.
+
+Alternatively, install from a source checkout:
+
+```sh
+cmake -S . -B build -DPRS_BUILD_TESTS=OFF -DPRS_BUILD_TOOLS=OFF
+cmake --install build --prefix /path/to/prs
+```
+
+In your project's `CMakeLists.txt`:
+
+```cmake
+cmake_minimum_required(VERSION 3.18)
+project(my_app LANGUAGES CXX)
+
+find_package(pedestrian_ray_shooting 0.1 CONFIG REQUIRED)
+
+add_executable(my_app main.cpp)
+target_link_libraries(my_app PRIVATE prs::prs)
+```
+
+Configure your project with `-DCMAKE_PREFIX_PATH=/path/to/prs`, using the extracted or
+installed prefix. If GMP lives outside the default search paths, add its prefix to
+`CMAKE_PREFIX_PATH` too, separated by a semicolon. For example, use
+`-DCMAKE_PREFIX_PATH="/path/to/prs;C:/msys64/mingw64"` with MSYS2.
+
+The package uses C++17 and is tested on Linux and macOS in CI. The release archive
+can be generated from a configured source build with
+`cpack --config build/CPackConfig.cmake`.
+
 ## Interface
 
 | Call | Result |
