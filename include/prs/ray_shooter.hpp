@@ -77,24 +77,7 @@ class RayShooter {
     // source is outside P or the direction is zero.
     Hit shoot(const Point& source, const Point& direction) const {
         require_direction(direction);
-        const auto loc = locator_->locate(source);
-        switch (loc.kind) {
-            case PointLocator::Result::Outside: throw std::invalid_argument("prs: ray source is outside the polygon");
-            case PointLocator::Result::AtVertex:
-                return finish(walker_->from_vertex(loc.index, source.x, source.y, direction.x, direction.y), source,
-                              direction);
-            case PointLocator::Result::OnEdge: {
-                const int h = mesh().fan[loc.index][0];  // the polygon edge's half-edge
-                return finish(walker_->from_edge(h, source.x, source.y, direction.x, direction.y), source, direction);
-            }
-            case PointLocator::Result::AboveEdge: break;
-        }
-        const auto f = locate_face(loc, source);
-        if (f.located_vertex >= 0)
-            return finish(walker_->from_vertex(f.located_vertex, source.x, source.y, direction.x, direction.y),
-                          source, direction);
-        return finish(walker_->from_face(f.located_face, source.x, source.y, direction.x, direction.y), source,
-                      direction);
+        return finish(walk_from(locator_->locate(source), source, direction), source, direction);
     }
     Hit shoot(double sx, double sy, double dx, double dy) const {
         return shoot(Point(exact(sx), exact(sy)), Point(exact(dx), exact(dy)));
@@ -108,14 +91,17 @@ class RayShooter {
         return finish(walker_->from_vertex(v, s.x, s.y, direction.x, direction.y), s, direction);
     }
 
-    // True when the closed segment ab lies in the closed polygon.
-    // A false answer for either endpoint outside, in either order (review, issue #3: an outside
-    // first endpoint threw, from shoot's check of its source).
+    // True when the closed segment ab lies in the closed polygon. One point location, reused
+    // for the walk (issue #12): the walk's hit numerator is compared against its positive
+    // denominator, which is exactly t >= 1 without forming the quotient. A false answer for
+    // either endpoint outside, in either order (review, issue #3: an outside first endpoint
+    // threw, from shoot's check of its source).
     bool segment_inside(const Point& a, const Point& b) const {
-        if (locator_->locate(a).kind == PointLocator::Result::Outside) return false;
+        const auto loc = locator_->locate(a);
+        if (loc.kind == PointLocator::Result::Outside) return false;
         if (a == b) return true;
-        const Hit h = shoot(a, Point(b.x - a.x, b.y - a.y));
-        return h.t >= 1;
+        const RayHit<Rational> r = walk_from(loc, a, Point(b.x - a.x, b.y - a.y));
+        return r.t_num >= r.t_den;
     }
 
     const SimplePolygon& polygon() const { return *P_; }
@@ -256,6 +242,25 @@ class RayShooter {
         }
         X.faces_tested.fetch_add(tested, std::memory_order_relaxed);
         return best;
+    }
+
+    // The walk for a source whose location is already known: the dispatch of `shoot`,
+    // separated so that a caller can reuse one PointLocator::Result (issue #12).
+    RayHit<Rational> walk_from(const PointLocator::Result& loc, const Point& source, const Point& direction) const {
+        switch (loc.kind) {
+            case PointLocator::Result::Outside: throw std::invalid_argument("prs: ray source is outside the polygon");
+            case PointLocator::Result::AtVertex:
+                return walker_->from_vertex(loc.index, source.x, source.y, direction.x, direction.y);
+            case PointLocator::Result::OnEdge: {
+                const int h = mesh().fan[loc.index][0];  // the polygon edge's half-edge
+                return walker_->from_edge(h, source.x, source.y, direction.x, direction.y);
+            }
+            case PointLocator::Result::AboveEdge: break;
+        }
+        const auto f = locate_face(loc, source);
+        if (f.located_vertex >= 0)
+            return walker_->from_vertex(f.located_vertex, source.x, source.y, direction.x, direction.y);
+        return walker_->from_face(f.located_face, source.x, source.y, direction.x, direction.y);
     }
 
     // Walks from the polygon edge below `q` to `q`, starting at generic points of that edge
