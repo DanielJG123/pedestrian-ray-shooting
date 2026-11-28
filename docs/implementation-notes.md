@@ -122,7 +122,14 @@ ambiguous.
   - A side can have several supporting pairs (when the chains share a vertex). If the one
     found first is not admissible, every supporting pair on that side is tried, with no
     size cutoff, and the first admissible one is used (review, issue #3: a pair outside P
-    hid an admissible one).
+    hid an admissible one). The supporting pairs come from the convex hull of the two
+    chains' vertices (`detail::supporting_pairs`, issue #16): a supporting line through two
+    distinct points contains a hull edge unless all are collinear, so the pairs are the
+    cross-chain pairs on one hull edge, directed along it or against it by side. The
+    boundary is a monotone-chain hull that keeps collinear points, so this is
+    O(m log m + pairs) instead of the exhaustive O(m^3) for m chain vertices, with the same
+    pairs in the same order (tested against `detail::supporting_pairs_exhaustive`, kept as
+    the reference). On two 260-vertex chains of a convex parabola: 0.004 s against 18 s.
   - The j-th ancestor with any admissible tangent (counted from the lowest) gives
     weight 2^−j to each of its tangent vertices on C. Each tangent also gives
     4^(i−j) to its vertex on the ancestor's chain.

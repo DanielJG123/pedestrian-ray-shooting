@@ -24,6 +24,7 @@
 #include "steiner_triangulation.hpp"
 #include "walk.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <functional>
 #include <map>
@@ -36,9 +37,105 @@ struct WeightStats {
     long tangent_pairs = 0;     // chain pairs examined
     long tangents_found = 0;    // outer common tangents found
     long tangents_admitted = 0; // of which inside P
+    long retries = 0;           // first tangents not admissible, so retried
+    long retry_candidates = 0;  // supporting pairs the retries tested for admissibility
 };
 
 namespace detail {
+
+// Every pair (x, y) with A[x] != B[y] and both chains weakly on the right of the directed line
+// A[x] -> B[y] (side = -1) or on its left (side = +1), in index order: the reference
+// enumeration, O(|A| |B| (|A| + |B|)).
+inline std::vector<std::pair<int, int>> supporting_pairs_exhaustive(const SimplePolygon& P, const std::vector<int>& A,
+                                                                   const std::vector<int>& B, int side) {
+    std::vector<std::pair<int, int>> out;
+    for (int x = 0; x < static_cast<int>(A.size()); ++x)
+        for (int y = 0; y < static_cast<int>(B.size()); ++y) {
+            if (A[x] == B[y]) continue;
+            bool ok = true;
+            for (const std::vector<int>* C : {&A, &B})
+                for (int w : *C)
+                    if (ok && orient(P.vertex(A[x]), P.vertex(B[y]), P.vertex(w)) == -side) ok = false;
+            if (ok) out.emplace_back(x, y);
+        }
+    return out;
+}
+
+// The same pairs, from the convex hull of the chains' vertices (issue #16). A line through
+// two distinct points with every point weakly on one side contains an edge of their convex
+// hull, unless all the points are collinear; its points are then those on that edge, the
+// boundary points from one hull corner to the next. So the pairs are the cross-chain pairs on
+// one edge, directed along the counterclockwise boundary (everything on the left: side +1) or
+// against it (side -1). All collinear: every pair of distinct points, on both sides.
+// O(m log m + pairs) for m points: the boundary is a monotone-chain hull that keeps collinear
+// points (it pops strict right turns only).
+inline std::vector<std::pair<int, int>> supporting_pairs(const SimplePolygon& P, const std::vector<int>& A,
+                                                         const std::vector<int>& B, int side) {
+    auto pt = [&](int i) -> const Point& { return P.vertex(i); };
+    std::vector<int> ids(A);
+    ids.insert(ids.end(), B.begin(), B.end());
+    std::sort(ids.begin(), ids.end(), [&](int i, int j) {
+        const Point &p = pt(i), &q = pt(j);
+        return p.x < q.x || (p.x == q.x && p.y < q.y);
+    });
+    ids.erase(std::unique(ids.begin(), ids.end()), ids.end());  // a shared vertex once (P's vertices are distinct)
+    std::vector<std::pair<int, int>> out;
+    auto every_pair = [&] {
+        for (int x = 0; x < static_cast<int>(A.size()); ++x)
+            for (int y = 0; y < static_cast<int>(B.size()); ++y)
+                if (A[x] != B[y]) out.emplace_back(x, y);
+        return out;
+    };
+    if (ids.size() < 3) return every_pair();
+    bool collinear = true;
+    for (size_t i = 2; i < ids.size() && collinear; ++i) collinear = orient(pt(ids[0]), pt(ids[1]), pt(ids[i])) == 0;
+    if (collinear) return every_pair();
+    // The boundary, counterclockwise, with its collinear points.
+    std::vector<int> bd(2 * ids.size());
+    size_t k = 0;
+    for (size_t i = 0; i < ids.size(); ++i) {
+        while (k >= 2 && orient(pt(bd[k - 2]), pt(bd[k - 1]), pt(ids[i])) < 0) --k;
+        bd[k++] = ids[i];
+    }
+    for (size_t i = ids.size() - 1, lo = k + 1; i-- > 0;) {
+        while (k >= lo && orient(pt(bd[k - 2]), pt(bd[k - 1]), pt(ids[i])) < 0) --k;
+        bd[k++] = ids[i];
+    }
+    bd.resize(k - 1);
+    const size_t m = bd.size();
+    auto corner = [&](size_t i) { return orient(pt(bd[(i + m - 1) % m]), pt(bd[i]), pt(bd[(i + 1) % m])) != 0; };
+    size_t first = 0;
+    while (!corner(first)) ++first;  // not all collinear, so there are corners
+    // Each edge: the run of boundary points from a corner to the next. A point's (edge,
+    // position) entries: one, or two at a corner (the end of one edge, the start of the next).
+    std::map<int, std::vector<std::pair<int, int>>> where;
+    int edges = 0;
+    for (size_t step = 0, pos = 0; step <= m; ++step, ++pos) {
+        const size_t i = (first + step) % m;
+        if (step > 0 && corner(i)) {
+            where[bd[i]].emplace_back(edges, static_cast<int>(pos));  // the end of this edge
+            if (step == m) break;
+            ++edges;
+            pos = 0;
+        }
+        where[bd[i]].emplace_back(edges, static_cast<int>(pos));
+    }
+    ++edges;  // the last edge's index, plus one
+    std::vector<std::vector<std::pair<int, int>>> xs(static_cast<size_t>(edges)), ys(static_cast<size_t>(edges));
+    for (int x = 0; x < static_cast<int>(A.size()); ++x)
+        if (const auto it = where.find(A[x]); it != where.end())
+            for (const auto& [e, pos] : it->second) xs[static_cast<size_t>(e)].emplace_back(x, pos);
+    for (int y = 0; y < static_cast<int>(B.size()); ++y)
+        if (const auto it = where.find(B[y]); it != where.end())
+            for (const auto& [e, pos] : it->second) ys[static_cast<size_t>(e)].emplace_back(y, pos);
+    for (int e = 0; e < edges; ++e)
+        for (const auto& [x, px] : xs[static_cast<size_t>(e)])
+            for (const auto& [y, py] : ys[static_cast<size_t>(e)])
+                if (A[x] != B[y] && (py > px ? +1 : -1) == side) out.emplace_back(x, y);
+    std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    return out;
+}
 
 // Outer common tangent of chains A and B with both chains weakly on the right of the
 // directed line A[ia] -> B[ib] (side = -1) or on its left (side = +1); returns false if
@@ -58,14 +155,13 @@ inline bool outer_tangent(const SimplePolygon& P, const std::vector<int>& A, con
             if (wrong(A[a], B[b], x)) return false;
         return true;
     };
-    if (accept) {  // every pair, without the size cutoff below (a rare retry)
-        for (int x = 0; x < static_cast<int>(A.size()); ++x)
-            for (int y = 0; y < static_cast<int>(B.size()); ++y)
-                if (valid(x, y) && (*accept)(x, y)) {
-                    ia = x;
-                    ib = y;
-                    return true;
-                }
+    if (accept) {  // every supporting pair, in index order, without the size cutoff below
+        for (const auto& [x, y] : supporting_pairs(P, A, B, side))
+            if ((*accept)(x, y)) {
+                ia = x;
+                ib = y;
+                return true;
+            }
         return false;
     }
     // Local improvement from the chain starts; exact global check; brute force fallback.
@@ -180,7 +276,11 @@ inline ChainWeights hershberger_suri_weights(const SimplePolygon& P, const Geode
                         if (stats) ++stats->tangents_found;
                         if (!admissible(Cp[ia], C[ib])) {
                             // Another supporting pair on this side may be admissible.
-                            const std::function<bool(int, int)> ok = [&](int x, int y) { return admissible(Cp[x], C[y]); };
+                            if (stats) ++stats->retries;
+                            const std::function<bool(int, int)> ok = [&](int x, int y) {
+                                if (stats) ++stats->retry_candidates;
+                                return admissible(Cp[x], C[y]);
+                            };
                             if (!detail::outer_tangent(P, Cp, C, side, ia, ib, &ok)) continue;
                         }
                         if (stats) ++stats->tangents_admitted;
