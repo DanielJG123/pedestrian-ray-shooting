@@ -25,6 +25,7 @@
 #include "walk.hpp"
 
 #include <cmath>
+#include <functional>
 #include <map>
 #include <memory>
 
@@ -41,9 +42,11 @@ namespace detail {
 
 // Outer common tangent of chains A and B with both chains weakly on the right of the
 // directed line A[ia] -> B[ib] (side = -1) or on its left (side = +1); returns false if
-// none was found.
+// none was found. With `accept`, the first such pair (in index order) that it also accepts:
+// a side can have several supporting pairs (chains sharing a vertex), and the first found
+// need not be the admissible one (review, issue #3).
 inline bool outer_tangent(const SimplePolygon& P, const std::vector<int>& A, const std::vector<int>& B, int side,
-                          int& ia, int& ib) {
+                          int& ia, int& ib, const std::function<bool(int, int)>* accept = nullptr) {
     auto pt = [&](int i) -> const Point& { return P.vertex(i); };
     // x is on the wrong side when it lies strictly on the side opposite to `side`.
     auto wrong = [&](int u, int v, int x) { return orient(pt(u), pt(v), pt(x)) == -side; };
@@ -55,6 +58,17 @@ inline bool outer_tangent(const SimplePolygon& P, const std::vector<int>& A, con
             if (wrong(A[a], B[b], x)) return false;
         return true;
     };
+    if (accept) {
+        if (A.size() * B.size() > 4096) return false;
+        for (int x = 0; x < static_cast<int>(A.size()); ++x)
+            for (int y = 0; y < static_cast<int>(B.size()); ++y)
+                if (valid(x, y) && (*accept)(x, y)) {
+                    ia = x;
+                    ib = y;
+                    return true;
+                }
+        return false;
+    }
     // Local improvement from the chain starts; exact global check; brute force fallback.
     int a = 0, b = 0;
     const long cap = 4L * static_cast<long>(A.size() + B.size()) + 8;
@@ -165,7 +179,11 @@ inline ChainWeights hershberger_suri_weights(const SimplePolygon& P, const Geode
                         if (stats) ++stats->tangent_pairs;
                         if (!detail::outer_tangent(P, Cp, C, side, ia, ib)) continue;
                         if (stats) ++stats->tangents_found;
-                        if (!admissible(Cp[ia], C[ib])) continue;
+                        if (!admissible(Cp[ia], C[ib])) {
+                            // Another supporting pair on this side may be admissible.
+                            const std::function<bool(int, int)> ok = [&](int x, int y) { return admissible(Cp[x], C[y]); };
+                            if (!detail::outer_tangent(P, Cp, C, side, ia, ib, &ok)) continue;
+                        }
                         if (stats) ++stats->tangents_admitted;
                         here.push_back(ib);
                         if (a != 0) {  // down-tangent weight on the ancestor's child chain
