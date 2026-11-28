@@ -3,7 +3,9 @@
 // schemes.
 #include "check.hpp"
 
+#include <cstdint>
 #include <functional>
+#include <limits>
 #include "prs/ray_shooter.hpp"
 #include "prs/weights.hpp"
 
@@ -58,6 +60,17 @@ int main() {
         } catch (const std::exception& e) {
             check(false, "squeezed polygon (2^" + std::to_string(k) + "): " + e.what());
         }
+    }
+    // Review (issue #3): the halving cap is computed in 64 bits. 80 + 8 B overflowed a 32-bit
+    // long (MinGW) from B = 2^28, a numerator of 32 MiB; that polygon is too large to build
+    // here, so the cap itself is checked, and that it saturates below GMP's largest shift.
+    {
+        using prs::detail::halving_cap;
+        check(halving_cap(0) == 80 && halving_cap(100) == 880, "halving cap: 80 + 8 B");
+        check(halving_cap(std::uint64_t{1} << 28) == 80 + (std::uint64_t{1} << 31), "halving cap at B = 2^28: no overflow");
+        const std::uint64_t most = std::uint64_t{std::numeric_limits<mp_bitcnt_t>::max()} - 1;
+        check(halving_cap(std::numeric_limits<std::uint64_t>::max()) == most, "halving cap saturates");
+        check(halving_cap((most - 80) / 8) <= most && halving_cap((most - 80) / 8 + 1) == most, "halving cap at the saturation edge");
     }
     // Review (issue #3): the certificate compares the mesh's polygon points with P's vertices.
     {
