@@ -1,0 +1,12 @@
+@PACKAGE_INIT@
+
+include("${CMAKE_CURRENT_LIST_DIR}/PRSFindGMP.cmake")
+if(NOT TARGET prs::gmp)
+    set(pedestrian_ray_shooting_FOUND FALSE)
+    set(pedestrian_ray_shooting_NOT_FOUND_MESSAGE
+        "pedestrian-ray-shooting requires the GMP and GMPXX development files")
+    return()
+endif()
+
+include("${CMAKE_CURRENT_LIST_DIR}/PRSTargets.cmake")
+check_required_components(pedestrian_ray_shooting)
