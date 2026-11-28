@@ -1,6 +1,8 @@
-// Joe-Simpson visibility polygons from every vertex against brute force: the set of
-// visible vertices, and, along random directions and directions through every vertex,
-// the first point of the polygon boundary seen from the viewpoint.
+// Visibility polygons from every vertex against brute force: the set of visible vertices,
+// and, along random directions and directions through every vertex, the first point of the
+// polygon boundary seen from the viewpoint. Viewpoints where V0 fails (collinear vertices:
+// histogram, lattice and floor-plan polygons) use the general algorithm; where V0 holds, the
+// general algorithm must give exactly Joe and Simpson's chain.
 #include "check.hpp"
 #include "prs/visibility.hpp"
 
@@ -9,7 +11,8 @@
 using namespace prs;
 using prs_test::check;
 
-// v visible from z: the open segment (z v) lies in the open interior (general position).
+// v visible from z: the open segment (z v) lies in the open interior (closed segments, so a
+// vertex on (z v) blocks it).
 static bool visible_brute(const SimplePolygon& P, int z, int v) {
     const int n = P.size();
     if (v == P.next(z) || v == P.prev(z)) return false;  // (z v) is a boundary edge
@@ -39,8 +42,12 @@ static Rational first_hit(const Point& z, const Point& d, const std::vector<std:
 int main() {
     std::mt19937_64 g(17);
     std::uniform_real_distribution<double> U(-1, 1);
-    long viewpoints = 0, skipped = 0, scanned = 0, size = 0;
-    auto polygons = prs_test::corpus(50, 8, false);
+    long viewpoints = 0, degenerate = 0, scanned = 0, size = 0, hidden = 0;
+    auto polygons = prs_test::corpus(50, 8, true);
+    // Floor plans with four corners on one wall line (V0 fails at several vertices).
+    polygons.push_back({"floor plan rebate",
+                        {{0, 0}, {25.4, 0}, {25.4, 10.7}, {16.9, 10.7}, {16.9, 8.6}, {11.3, 8.6}, {11.3, 10.7}, {0, 10.7}}});
+    polygons.push_back({"floor plan setbacks", {{0, 0}, {30, 0}, {30, 8}, {24, 8}, {24, 11}, {6, 11}, {6, 8}, {0, 8}}});
     // Regression: a convex viewpoint whose interior angle is smaller than the angle of v_1, so
     // that the first edge v_0 v_1 already crosses the ray z v_n (step V3 used to miss it and
     // stop with "RIGHT at the last vertex"). The pentagon is ProjectMIR's corpus case
@@ -59,11 +66,9 @@ int main() {
         std::vector<std::pair<Point, Point>> edges;
         for (int i = 0; i < n; ++i) edges.emplace_back(P->vertex(i), P->vertex(P->next(i)));
         for (int z = 0; z < n; ++z) {
-            if (!visibility_general_position(*P, z)) {
-                ++skipped;
-                continue;
-            }
+            const bool v0 = visibility_general_position(*P, z);
             ++viewpoints;
+            degenerate += !v0;
             VisibilityPolygon V;
             try {
                 V = visibility_from_vertex(*P, z);
@@ -71,11 +76,24 @@ int main() {
                 check(false, name + ": viewpoint " + std::to_string(z) + ": " + e.what());
                 continue;
             }
-            scanned += V.edges_scanned;
-            size += n;
             check(V.chain.front().vertex == P->next(z) && V.chain.back().vertex == P->prev(z),
                   name + ": chain runs from the successor to the predecessor");
-            check(V.edges_scanned <= n, name + ": linear scan");
+            if (v0) {
+                scanned += V.edges_scanned;
+                size += n;
+                check(V.edges_scanned <= n, name + ": linear scan");
+                // The general algorithm gives exactly Joe and Simpson's chain.
+                const auto G = visibility_from_vertex(*P, z, VisibilityMode::General);
+                bool same = G.chain.size() == V.chain.size();
+                for (size_t k = 0; same && k < V.chain.size(); ++k)
+                    same = G.chain[k].p == V.chain[k].p && G.chain[k].vertex == V.chain[k].vertex &&
+                           G.chain[k].edge == V.chain[k].edge && G.chain[k].hidden == V.chain[k].hidden;
+                check(same, name + ": general algorithm differs from Joe and Simpson at viewpoint " + std::to_string(z));
+                bool none_hidden = true;
+                for (const auto& s : V.chain) none_hidden = none_hidden && !s.hidden;
+                check(none_hidden, name + ": a hidden chain point under V0");
+            }
+            for (const auto& s : V.chain) hidden += s.hidden;
             // Points are vertices or lie on their edge.
             bool labels = true;
             for (const auto& s : V.chain) {
@@ -99,11 +117,25 @@ int main() {
                     if (a == b || cmp.less(detail::direction(Zp, b), detail::direction(Zp, a))) ordered = false;
                 }
                 check(ordered, name + ": chain in counterclockwise order around " + std::to_string(z));
+                // Along a sight line (consecutive points on one ray from z), the distance from
+                // z changes monotonically: the chain runs straight out or straight back.
+                bool monotone = true;
+                auto same_ray = [](const Point& u, const Point& v) {
+                    return sgn(Rational(u.x * v.y - u.y * v.x)) == 0 && sgn(Rational(u.x * v.x + u.y * v.y)) > 0;
+                };
+                for (size_t k = 0; k + 2 < V.chain.size(); ++k) {
+                    const Point a = detail::direction(Zp, V.chain[k].p), b = detail::direction(Zp, V.chain[k + 1].p),
+                                c = detail::direction(Zp, V.chain[k + 2].p);
+                    if (!same_ray(a, b) || !same_ray(b, c)) continue;
+                    const Rational ta = a.x * a.x + a.y * a.y, tb = b.x * b.x + b.y * b.y, tc = c.x * c.x + c.y * c.y;
+                    if ((ta < tb) != (tb < tc)) monotone = false;
+                }
+                check(monotone, name + ": chain monotone along each sight line from " + std::to_string(z));
             }
             // Visible vertices.
             std::set<int> in_chain, brute;
             for (const auto& s : V.chain)
-                if (s.vertex >= 0 && s.vertex != P->next(z) && s.vertex != P->prev(z)) in_chain.insert(s.vertex);
+                if (s.vertex >= 0 && !s.hidden && s.vertex != P->next(z) && s.vertex != P->prev(z)) in_chain.insert(s.vertex);
             for (int v = 0; v < n; ++v)
                 if (v != z && visible_brute(*P, z, v)) brute.insert(v);
             check(in_chain == brute, name + ": visible vertices from " + std::to_string(z));
@@ -132,7 +164,7 @@ int main() {
             }
         }
     }
-    std::cout << "viewpoints " << viewpoints << " (skipped " << skipped << " not in general position), edges scanned "
-              << scanned << " for total size " << size << "\n";
+    std::cout << "viewpoints " << viewpoints << " (" << degenerate << " where V0 fails, general algorithm; " << hidden
+              << " hidden chain points), Joe and Simpson's edges scanned " << scanned << " for total size " << size << "\n";
     return prs_test::report("test_visibility");
 }

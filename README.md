@@ -82,8 +82,17 @@ procedure from the authors' technical report.
   point is labelled as a polygon vertex or a point on a polygon edge.
 - **Visibility:** v is visible when the open segment from the viewpoint to v lies in the
   open interior, as in the paper.
-- **Assumption, as in the paper:** no two other vertices are collinear with the
-  viewpoint. `visibility_general_position` checks this in O(n log n).
+- **Collinear vertices:** Joe and Simpson assume that no two other vertices are collinear
+  with the viewpoint (V0). Where V0 fails, a separate exact algorithm (O(n^2)) is used: it
+  sweeps the directions from the viewpoint to the vertices, with one first-hit query per
+  angular gap. A vertex behind a nearer vertex on its sight line is not visible; the chain
+  then follows the sight line past the nearer vertex, and the vertices met on that stretch
+  are chain points marked `hidden`.
+- **Modes:** `visibility_from_vertex(polygon, z, mode)`. `VisibilityMode::Auto` (the default)
+  checks V0 at z with `visibility_general_position` (O(n log n)) and picks the algorithm;
+  `AssumeGeneralPosition` skips the check and runs Joe and Simpson (unchecked: for callers
+  that know V0 holds, for example after checking that no three vertices are collinear);
+  `General` always runs the general algorithm.
 
 ### Semantics
 
