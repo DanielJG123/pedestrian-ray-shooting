@@ -17,7 +17,7 @@ int main() {
         const GeodesicOracle G(*P, T);
         const GeodesicDecomposition D = build_geodesic_decomposition(*P, G);
         const SteinerTriangulation U1 = build_steiner_triangulation(*P, D, uniform_weights(D));
-        const ChainWeights W = hershberger_suri_weights(*P, D, U1.mesh, true);
+        const ChainWeights W = hershberger_suri_weights(*P, D, &U1.mesh, true);
         const SteinerTriangulation S = build_steiner_triangulation(*P, D, W);
         const int n = P->size();
         for (const Mesh* M : {&U1.mesh, &S.mesh}) {

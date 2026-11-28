@@ -18,7 +18,8 @@
 // leading to a descendant, and both are paired with it; when a pair of chains admits two
 // outer common tangents, both are used; admissibility ("the edge lies completely inside
 // P") is tested exactly with a ray-shooting query in a first, uniformly weighted
-// triangulation.
+// triangulation, which is built only when some node is eligible for tangent queries
+// (issue #11).
 #pragma once
 
 #include "steiner_triangulation.hpp"
@@ -121,23 +122,43 @@ inline void normalize(std::vector<double>& w) {
         for (double& x : w) x /= s;
 }
 
+// Number of top GDT levels that receive tangent weights (Section 6). Nodes at or
+// below this depth get uniform weights and are never tested for tangents.
+inline int tangent_top_levels(int n, bool all_levels) {
+    if (all_levels) return 1 << 30;
+    if (n >= 4) {
+        const double lg = std::log2(static_cast<double>(n));
+        const int top = static_cast<int>(std::floor(lg - 2 * std::log2(lg)));
+        return top < 0 ? 0 : top;
+    }
+    return 0;
+}
+
+// Whether any GDT node is eligible for tangent queries: a non-root, non-empty node
+// below `top` with at least one non-parent chain. When false, no bootstrap mesh is
+// needed for the admissibility test (issue #11).
+inline bool tangent_queries_needed(const GeodesicDecomposition& D, int top) {
+    for (int d = 1; d < static_cast<int>(D.triangle.size()); ++d) {
+        const GeodesicTriangle& tau = D.triangle[d];
+        if (tau.empty || D.depth[d] >= top) continue;
+        for (int k = 0; k < 3; ++k)
+            if (k != tau.parent_chain) return true;
+    }
+    return false;
+}
+
 }  // namespace detail
 
-// Computes the paper's weights. `first_pass` is a triangulation of P (any weights) used
-// for the exact admissibility test. With `all_levels`, tangents are computed at every
-// level instead of the top floor(log n - 2 log log n).
+// Computes the paper's weights. `first_pass`, when non-null, is a triangulation of P
+// (any weights) used for the exact admissibility test; it may be null when no node is
+// eligible for tangent queries (issue #11). With `all_levels`, tangents are computed at
+// every level instead of the top floor(log n - 2 log log n).
 inline ChainWeights hershberger_suri_weights(const SimplePolygon& P, const GeodesicDecomposition& D,
-                                             const Mesh& first_pass, bool all_levels = false,
+                                             const Mesh* first_pass, bool all_levels = false,
                                              WeightStats* stats = nullptr) {
     const int n = P.size();
     const int nodes = static_cast<int>(D.triangle.size());
-    int top = 0;
-    if (all_levels) top = 1 << 30;
-    else if (n >= 4) {
-        const double lg = std::log2(static_cast<double>(n));
-        top = static_cast<int>(std::floor(lg - 2 * std::log2(lg)));
-        if (top < 0) top = 0;
-    }
+    const int top = detail::tangent_top_levels(n, all_levels);
     if (stats) stats->top_levels = top;
     // Per (node, chain): bay, up and down weights.
     std::map<std::pair<int, int>, std::vector<double>> up, down;
@@ -147,11 +168,13 @@ inline ChainWeights hershberger_suri_weights(const SimplePolygon& P, const Geode
         if (it == m.end()) it = m.emplace(std::make_pair(node, k), std::vector<double>(edges_of(node, k), 0.0)).first;
         return it->second;
     };
-    MeshWalker<Rational> walker(first_pass);
-    auto admissible = [&](int u, int v) {
+    std::unique_ptr<MeshWalker<Rational>> walker;
+    if (first_pass) walker = std::make_unique<MeshWalker<Rational>>(*first_pass);
+    auto admissible = [&](int u, int v) -> bool {
+        if (!walker) throw std::logic_error("prs: tangent query without a bootstrap mesh");
         const Point& a = P.vertex(u);
         const Point& b = P.vertex(v);
-        const auto h = walker.from_vertex(u, a.x, a.y, Rational(b.x - a.x), Rational(b.y - a.y));
+        const auto h = walker->from_vertex(u, a.x, a.y, Rational(b.x - a.x), Rational(b.y - a.y));
         return h.t_num >= h.t_den;
     };
     for (int d = 1; d < nodes; ++d) {

@@ -126,9 +126,19 @@ class RayShooter {
         if (opt.weights == Options::Weights::Uniform) {
             steiner_ = std::make_unique<SteinerTriangulation>(build_steiner_triangulation(*P_, *D_, uniform_weights(*D_)));
         } else {
-            const SteinerTriangulation first = build_steiner_triangulation(*P_, *D_, uniform_weights(*D_));
-            const ChainWeights w = hershberger_suri_weights(*P_, *D_, first.mesh, opt.tangents_at_all_levels, &wstats_);
-            steiner_ = std::make_unique<SteinerTriangulation>(build_steiner_triangulation(*P_, *D_, w));
+            // Issue #11: the bootstrap uniform mesh is only needed for the exact tangent
+            // admissibility test. When no node is eligible for tangent queries, build the
+            // final mesh directly (top_levels == 0 reuses the uniform result; top_levels == 1
+            // gives only the root bay weights).
+            const int top = detail::tangent_top_levels(P_->size(), opt.tangents_at_all_levels);
+            if (!detail::tangent_queries_needed(*D_, top)) {
+                const ChainWeights w = hershberger_suri_weights(*P_, *D_, nullptr, opt.tangents_at_all_levels, &wstats_);
+                steiner_ = std::make_unique<SteinerTriangulation>(build_steiner_triangulation(*P_, *D_, w));
+            } else {
+                const SteinerTriangulation first = build_steiner_triangulation(*P_, *D_, uniform_weights(*D_));
+                const ChainWeights w = hershberger_suri_weights(*P_, *D_, &first.mesh, opt.tangents_at_all_levels, &wstats_);
+                steiner_ = std::make_unique<SteinerTriangulation>(build_steiner_triangulation(*P_, *D_, w));
+            }
         }
         locator_ = std::make_unique<PointLocator>(*P_);
         walker_ = std::make_unique<MeshWalker<Rational>>(steiner_->mesh);

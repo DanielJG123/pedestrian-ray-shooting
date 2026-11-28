@@ -33,7 +33,7 @@ int main() {
             }
             check(area == P->twice_area(), name + ": geodesic triangles partition the polygon");
             const SteinerTriangulation U = build_steiner_triangulation(*P, D, uniform_weights(D));
-            const ChainWeights W = hershberger_suri_weights(*P, D, U.mesh, true);
+            const ChainWeights W = hershberger_suri_weights(*P, D, &U.mesh, true);
             const SteinerTriangulation S = build_steiner_triangulation(*P, D, W);
             check(true, name + ": certificates");
             faces += static_cast<long>(S.mesh.face.size());
@@ -137,6 +137,22 @@ int main() {
         int ia = -1, ib = -1;
         const bool ok = detail::outer_tangent(P, A, B, +1, ia, ib, &only);
         check(ok && A[ia] == 64 && B[ib] == 65, "large chains: the retry tries every pair");
+    }
+    // Issue #11: paper weights that need no tangent queries must not pay for a bootstrap
+    // uniform mesh. For a small polygon top_levels == 0, so the final mesh is the uniform mesh.
+    check(detail::tangent_top_levels(3, false) == 0, "issue #11: top levels (n=3)");
+    check(detail::tangent_top_levels(4, false) == 0, "issue #11: top levels (n=4)");
+    check(detail::tangent_top_levels(128, false) == 1, "issue #11: top levels (n=128)");
+    check(detail::tangent_top_levels(256, false) == 2, "issue #11: top levels (n=256)");
+    check(detail::tangent_top_levels(4, true) == (1 << 30), "issue #11: top levels (all levels)");
+    {
+        const std::vector<Point> ring{{0, 0}, {4, 0}, {4, 3}, {0, 3}};
+        Options up;
+        up.weights = Options::Weights::Uniform;
+        const RayShooter paper(ring);
+        const RayShooter uniform(ring, up);
+        check(paper.mesh().face == uniform.mesh().face, "issue #11: top 0 build matches the uniform mesh");
+        check(paper.mesh().point == uniform.mesh().point, "issue #11: top 0 Steiner points match");
     }
     return prs_test::report("test_steiner_triangulation");
 }

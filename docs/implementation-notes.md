@@ -129,6 +129,10 @@ ambiguous.
   - A vertex weight is split evenly between its incident chain edges.
 - **Floating point:** weights are doubles. They only choose the tree shapes; any
   positive weights give a correct triangulation, verified by the certificate.
+- **Bootstrap mesh (issue #11):** the first uniformly weighted triangulation is only
+  used for the exact admissibility test. When no node is eligible for tangent queries —
+  `top_levels == 0` (all uniform) or `top_levels == 1` (only the root has bay weights) —
+  `RayShooter` skips it and builds one mesh directly.
 
 ## 6. Point location
 
