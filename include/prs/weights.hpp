@@ -246,4 +246,12 @@ inline ChainWeights hershberger_suri_weights(const SimplePolygon& P, const Geode
     };
 }
 
+// Reference overload preserving the original signature for existing clients
+// (review, issue #11): forwards to the nullable pointer form above.
+inline ChainWeights hershberger_suri_weights(const SimplePolygon& P, const GeodesicDecomposition& D,
+                                             const Mesh& first_pass, bool all_levels = false,
+                                             WeightStats* stats = nullptr) {
+    return hershberger_suri_weights(P, D, &first_pass, all_levels, stats);
+}
+
 }  // namespace prs

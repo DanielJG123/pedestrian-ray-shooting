@@ -108,6 +108,9 @@ class RayShooter {
     const Mesh& mesh() const { return steiner_->mesh; }
     const GeodesicDecomposition& decomposition() const { return *D_; }
     const WeightStats& weight_stats() const { return wstats_; }
+    // Number of Steiner meshes built: one when no tangent queries are needed, two when a
+    // bootstrap mesh runs the admissibility test (issue #11). For tests and benchmarking.
+    int mesh_builds() const { return mesh_builds_; }
 
    private:
     static void require_direction(const Point& d) {
@@ -125,6 +128,7 @@ class RayShooter {
         D_ = std::make_unique<GeodesicDecomposition>(build_geodesic_decomposition(*P_, *G_));
         if (opt.weights == Options::Weights::Uniform) {
             steiner_ = std::make_unique<SteinerTriangulation>(build_steiner_triangulation(*P_, *D_, uniform_weights(*D_)));
+            ++mesh_builds_;
         } else {
             // Issue #11: the bootstrap uniform mesh is only needed for the exact tangent
             // admissibility test. When no node is eligible for tangent queries, build the
@@ -134,10 +138,13 @@ class RayShooter {
             if (!detail::tangent_queries_needed(*D_, top)) {
                 const ChainWeights w = hershberger_suri_weights(*P_, *D_, nullptr, opt.tangents_at_all_levels, &wstats_);
                 steiner_ = std::make_unique<SteinerTriangulation>(build_steiner_triangulation(*P_, *D_, w));
+                ++mesh_builds_;
             } else {
                 const SteinerTriangulation first = build_steiner_triangulation(*P_, *D_, uniform_weights(*D_));
+                ++mesh_builds_;
                 const ChainWeights w = hershberger_suri_weights(*P_, *D_, &first.mesh, opt.tangents_at_all_levels, &wstats_);
                 steiner_ = std::make_unique<SteinerTriangulation>(build_steiner_triangulation(*P_, *D_, w));
+                ++mesh_builds_;
             }
         }
         locator_ = std::make_unique<PointLocator>(*P_);
@@ -197,6 +204,7 @@ class RayShooter {
     std::unique_ptr<PointLocator> locator_;
     std::unique_ptr<MeshWalker<Rational>> walker_;
     WeightStats wstats_;
+    int mesh_builds_ = 0;
 };
 
 }  // namespace prs
