@@ -94,6 +94,10 @@ class MeshWalker {
         return run(st, Start{StartKind::OnEdge, M_.fan[edge][0]}, &target);
     }
 
+    // Reference mode for the tests: evaluate all three vertices of every face, as before
+    // issue #13. Set before any query; queries never change it.
+    void set_reuse_sides(bool reuse) { reuse_sides_ = reuse; }
+
    private:
     enum class StartKind { AtVertex, InFace, OnEdge };
     struct Start {
@@ -159,10 +163,6 @@ class MeshWalker {
             if (orient(M_.point[M_.face[f][k]], M_.point[M_.face[f][(k + 1) % 3]], q) < 0) return false;
         return true;
     }
-
-    // Reference mode for the tests: evaluate all three vertices of every face, as before
-    // issue #13. Set before any query; queries never change it.
-    void set_reuse_sides(bool reuse) { reuse_sides_ = reuse; }
 
     RayHit<FT> run(const State& st, Start start, const Point* target = nullptr) const {
         long tests = 0;

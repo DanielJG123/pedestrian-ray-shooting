@@ -17,6 +17,7 @@ int main() {
     for (const auto& [name, ring] : prs_test::corpus(80, 10)) {
         auto P = prs_test::polygon_or_null(ring);
         if (!P) continue;
+        const std::string& where = name;  // lambdas capture this, not the structured binding (C++17)
         const Triangulation T = triangulate(*P);
         const GeodesicOracle G(*P, T);
         const GeodesicDecomposition D = build_geodesic_decomposition(*P, G);
@@ -32,8 +33,8 @@ int main() {
                 check(h.kind == r.kind && h.feature == r.feature && h.t_num == r.t_num && h.t_den == r.t_den &&
                           h.faces_visited == r.faces_visited && h.located_face == r.located_face &&
                           h.located_vertex == r.located_vertex && h.aligned == r.aligned,
-                      name + ": " + what + ": differs from the reference walk");
-                check(h.side_tests <= r.side_tests, name + ": " + what + ": more side tests than the reference");
+                      where + ": " + what + ": differs from the reference walk");
+                check(h.side_tests <= r.side_tests, where + ": " + what + ": more side tests than the reference");
                 side_tests += h.side_tests;
                 reference_tests += r.side_tests;
                 ++walks;
@@ -46,7 +47,7 @@ int main() {
             };
             auto compare = [&](const RayHit<Rational>& h, const Point& s, const Point& d, const char* what) {
                 const auto bt = brute_force_foot(*P, s, d);
-                check(bt && *bt == h.t_num / h.t_den, name + ": " + what);
+                check(bt && *bt == h.t_num / h.t_den, where + ": " + what);
             };
             for (int v = 0; v < n; ++v) {
                 const Point& s = P->vertex(v);
