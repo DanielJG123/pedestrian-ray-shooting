@@ -12,6 +12,11 @@
 using namespace prs;
 using prs_test::check;
 
+// Issue #11 review: the public function keeps a single reference overload, so taking its
+// address (as an existing client might) remains unambiguous; this fails to compile when
+// the overload set is ambiguous.
+auto weight_builder = &prs::hershberger_suri_weights;
+
 int main() {
     long faces = 0, flats = 0, steiner = 0;
     for (const auto& [name, ring] : prs_test::corpus(300, 25)) {
@@ -97,6 +102,7 @@ int main() {
             check(r.weight_stats().tangents_admitted == 47, "tangent ring: the retried tangent is admitted");
             check(r.segment_inside(Point(-4, -5), Point(2, 2)) == r.segment_inside(Point(2, 2), Point(-4, -5)),
                   "tangent ring: segment symmetry");
+            check(r.mesh_builds() == 2, "tangent ring: the bootstrap mesh runs when tangents are needed");
         } catch (const std::exception& e) {
             check(false, std::string("tangent ring: ") + e.what());
         }
@@ -150,6 +156,41 @@ int main() {
         int ia = -1, ib = -1;
         const bool ok = detail::outer_tangent(P, A, B, +1, ia, ib, &only);
         check(ok && A[ia] == 64 && B[ib] == 65, "large chains: the retry tries every pair");
+    }
+    // Issue #11: paper weights that need no tangent queries must not pay for a bootstrap
+    // uniform mesh. mesh_builds() counts the Steiner meshes built: 1 when the bootstrap is
+    // skipped, 2 when it runs.
+    check(detail::tangent_top_levels(3, false) == 0, "issue #11: top levels (n=3)");
+    check(detail::tangent_top_levels(4, false) == 0, "issue #11: top levels (n=4)");
+    check(detail::tangent_top_levels(128, false) == 1, "issue #11: top levels (n=128)");
+    check(detail::tangent_top_levels(256, false) == 2, "issue #11: top levels (n=256)");
+    check(detail::tangent_top_levels(4, true) == (1 << 30), "issue #11: top levels (all levels)");
+    {
+        // top_levels == 0: the final mesh is the uniform mesh, built once (the old path built two).
+        const std::vector<Point> ring{{0, 0}, {4, 0}, {4, 3}, {0, 3}};
+        Options up;
+        up.weights = Options::Weights::Uniform;
+        const RayShooter paper(ring);
+        const RayShooter uniform(ring, up);
+        check(paper.mesh_builds() == 1, "issue #11: top 0 builds one mesh");
+        check(uniform.mesh_builds() == 1, "issue #11: the uniform option builds one mesh");
+        check(paper.mesh().face == uniform.mesh().face, "issue #11: top 0 build matches the uniform mesh");
+        check(paper.mesh().point == uniform.mesh().point, "issue #11: top 0 Steiner points match");
+    }
+    {
+        // top_levels == 1: only the root gets bay weights and no tangent queries run; the
+        // single build equals a direct build with the paper weights and no first pass.
+        try {
+            const RayShooter r(prs_test::star(128, 7));
+            check(r.weight_stats().top_levels == 1, "issue #11: a 128-gon has top_levels 1");
+            check(r.mesh_builds() == 1, "issue #11: top 1 builds one mesh");
+            const ChainWeights w = detail::hershberger_suri_weights_nullable(r.polygon(), r.decomposition(), nullptr, false);
+            const SteinerTriangulation S = build_steiner_triangulation(r.polygon(), r.decomposition(), w);
+            check(S.mesh.face == r.mesh().face, "issue #11: top 1 mesh matches the direct bay-weighted build");
+            check(S.mesh.point == r.mesh().point, "issue #11: top 1 Steiner points match");
+        } catch (const std::exception& e) {
+            check(false, std::string("issue #11 top 1: ") + e.what());
+        }
     }
     return prs_test::report("test_steiner_triangulation");
 }
