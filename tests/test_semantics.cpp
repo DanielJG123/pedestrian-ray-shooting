@@ -94,5 +94,31 @@ int main() {
         const Hit h = sq.shoot(Point(4, 1), Point(0, 1));
         check(h.t == 2 && h.faces_visited >= 1, "a walk along an edge counts it");
     }
+    // Issue #12: segment_inside reuses one point location for the walk. The answers must
+    // match the exact oracle in both endpoint orders, for interior, vertex, edge and
+    // outside endpoints, and shoot must keep its exact public results.
+    {
+        const SimplePolygon& P = rect.polygon();
+        const std::vector<Point> pts{Point(1, 1), Point(3, 2), Point(0, 0), Point(1, 0), Point(4, 1),
+                                     Point(5, 3), Point(-1, 1), Point(2, -1), Point(4, 3)};
+        for (size_t i = 0; i < pts.size(); ++i)
+            for (size_t j = 0; j < pts.size(); ++j) {
+                const Point& a = pts[i];
+                const Point& b = pts[j];
+                const auto expect = [&](const Point& x, const Point& y) {
+                    if (!contains_closed(P, x)) return false;
+                    if (x == y) return true;
+                    return *brute_force_foot(P, x, Point(y.x - x.x, y.y - x.y)) >= 1;
+                };
+                check(rect.segment_inside(a, b) == expect(a, b),
+                      "issue #12: segment_inside (" + std::to_string(i) + "," + std::to_string(j) + ")");
+            }
+        for (const Point& s : {Point(1, 1), Point(0, 0), Point(1, 0), Point(4, 1)})
+            for (const Point& d : {Point(1, 0), Point(0, -1), Point(3, 2), Point(-1, 1)}) {
+                const auto bt = brute_force_foot(P, s, d);
+                const Hit h = rect.shoot(s, d);
+                check(bt && *bt == h.t, "issue #12: shoot matches the brute force");
+            }
+    }
     return prs_test::report("test_semantics");
 }
