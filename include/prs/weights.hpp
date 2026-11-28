@@ -27,6 +27,7 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 
@@ -61,16 +62,20 @@ inline std::vector<std::pair<int, int>> supporting_pairs_exhaustive(const Simple
     return out;
 }
 
-// The same pairs, from the convex hull of the chains' vertices (issue #16). A line through
-// two distinct points with every point weakly on one side contains an edge of their convex
-// hull, unless all the points are collinear; its points are then those on that edge, the
-// boundary points from one hull corner to the next. So the pairs are the cross-chain pairs on
-// one edge, directed along the counterclockwise boundary (everything on the left: side +1) or
-// against it (side -1). All collinear: every pair of distinct points, on both sides.
-// O(m log m + pairs) for m points: the boundary is a monotone-chain hull that keeps collinear
-// points (it pops strict right turns only).
-inline std::vector<std::pair<int, int>> supporting_pairs(const SimplePolygon& P, const std::vector<int>& A,
-                                                         const std::vector<int>& B, int side) {
+// The same pairs, from the convex hull of the chains' vertices (issue #16), passed to `fn` in
+// index order (x, then y) until it returns true; returns whether it did. A line through two
+// distinct points with every point weakly on one side contains an edge of their convex hull,
+// unless all the points are collinear; its points are then those on that edge, the boundary
+// points from one hull corner to the next. So the pairs are the cross-chain pairs on one edge,
+// directed along the counterclockwise boundary (everything on the left: side +1) or against
+// it (side -1). All collinear: every pair of distinct points, on both sides.
+// Cost: O(m log m) for m points (a monotone-chain hull that keeps collinear points), plus
+// O(q log q) for the q pairs passed to `fn`. For each x, its partners on its (at most two)
+// edges are found by binary search on the edge's points by position, so pairs in the wrong
+// direction are never visited, and generation stops as soon as `fn` accepts (review of #26).
+template <class Fn>
+bool for_each_supporting_pair(const SimplePolygon& P, const std::vector<int>& A, const std::vector<int>& B, int side,
+                              const Fn& fn) {
     auto pt = [&](int i) -> const Point& { return P.vertex(i); };
     std::vector<int> ids(A);
     ids.insert(ids.end(), B.begin(), B.end());
@@ -79,12 +84,11 @@ inline std::vector<std::pair<int, int>> supporting_pairs(const SimplePolygon& P,
         return p.x < q.x || (p.x == q.x && p.y < q.y);
     });
     ids.erase(std::unique(ids.begin(), ids.end()), ids.end());  // a shared vertex once (P's vertices are distinct)
-    std::vector<std::pair<int, int>> out;
     auto every_pair = [&] {
         for (int x = 0; x < static_cast<int>(A.size()); ++x)
             for (int y = 0; y < static_cast<int>(B.size()); ++y)
-                if (A[x] != B[y]) out.emplace_back(x, y);
-        return out;
+                if (A[x] != B[y] && fn(x, y)) return true;
+        return false;
     };
     if (ids.size() < 3) return every_pair();
     bool collinear = true;
@@ -121,19 +125,41 @@ inline std::vector<std::pair<int, int>> supporting_pairs(const SimplePolygon& P,
         where[bd[i]].emplace_back(edges, static_cast<int>(pos));
     }
     ++edges;  // the last edge's index, plus one
-    std::vector<std::vector<std::pair<int, int>>> xs(static_cast<size_t>(edges)), ys(static_cast<size_t>(edges));
-    for (int x = 0; x < static_cast<int>(A.size()); ++x)
-        if (const auto it = where.find(A[x]); it != where.end())
-            for (const auto& [e, pos] : it->second) xs[static_cast<size_t>(e)].emplace_back(x, pos);
+    // B's points on each edge, as (position, y), sorted by position.
+    std::vector<std::vector<std::pair<int, int>>> ys(static_cast<size_t>(edges));
     for (int y = 0; y < static_cast<int>(B.size()); ++y)
         if (const auto it = where.find(B[y]); it != where.end())
-            for (const auto& [e, pos] : it->second) ys[static_cast<size_t>(e)].emplace_back(y, pos);
-    for (int e = 0; e < edges; ++e)
-        for (const auto& [x, px] : xs[static_cast<size_t>(e)])
-            for (const auto& [y, py] : ys[static_cast<size_t>(e)])
-                if (A[x] != B[y] && (py > px ? +1 : -1) == side) out.emplace_back(x, y);
-    std::sort(out.begin(), out.end());
-    out.erase(std::unique(out.begin(), out.end()), out.end());
+            for (const auto& [e, pos] : it->second) ys[static_cast<size_t>(e)].emplace_back(pos, y);
+    for (auto& v : ys) std::sort(v.begin(), v.end());
+    std::vector<int> partners;
+    for (int x = 0; x < static_cast<int>(A.size()); ++x) {
+        const auto it = where.find(A[x]);
+        if (it == where.end()) continue;
+        partners.clear();
+        for (const auto& [e, px] : it->second) {
+            const auto& v = ys[static_cast<size_t>(e)];
+            // side +1: positions after x's (along the edge); side -1: before it.
+            const auto split = side > 0 ? std::upper_bound(v.begin(), v.end(), std::make_pair(px, std::numeric_limits<int>::max()))
+                                        : std::lower_bound(v.begin(), v.end(), std::make_pair(px, std::numeric_limits<int>::min()));
+            for (auto q = side > 0 ? split : v.begin(); q != (side > 0 ? v.end() : split); ++q)
+                if (B[q->second] != A[x]) partners.push_back(q->second);
+        }
+        std::sort(partners.begin(), partners.end());
+        partners.erase(std::unique(partners.begin(), partners.end()), partners.end());
+        for (int y : partners)
+            if (fn(x, y)) return true;
+    }
+    return false;
+}
+
+// All of them, in index order (the tests compare this with the exhaustive enumeration).
+inline std::vector<std::pair<int, int>> supporting_pairs(const SimplePolygon& P, const std::vector<int>& A,
+                                                         const std::vector<int>& B, int side) {
+    std::vector<std::pair<int, int>> out;
+    for_each_supporting_pair(P, A, B, side, [&](int x, int y) {
+        out.emplace_back(x, y);
+        return false;
+    });
     return out;
 }
 
@@ -155,15 +181,13 @@ inline bool outer_tangent(const SimplePolygon& P, const std::vector<int>& A, con
             if (wrong(A[a], B[b], x)) return false;
         return true;
     };
-    if (accept) {  // every supporting pair, in index order, without the size cutoff below
-        for (const auto& [x, y] : supporting_pairs(P, A, B, side))
-            if ((*accept)(x, y)) {
-                ia = x;
-                ib = y;
-                return true;
-            }
-        return false;
-    }
+    if (accept)  // every supporting pair, in index order, without the size cutoff below; stops at the first accepted
+        return for_each_supporting_pair(P, A, B, side, [&](int x, int y) {
+            if (!(*accept)(x, y)) return false;
+            ia = x;
+            ib = y;
+            return true;
+        });
     // Local improvement from the chain starts; exact global check; brute force fallback.
     int a = 0, b = 0;
     const long cap = 4L * static_cast<long>(A.size() + B.size()) + 8;

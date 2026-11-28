@@ -200,5 +200,50 @@ int main() {
         std::cout << "supporting pairs: " << sets << " sets (" << collinear_sets << " all collinear), " << pairs << " pairs\n";
         check(collinear_sets > 0, "supporting pairs: some all-collinear sets were tested");
     }
+    // Review of #26: the retry generates candidates lazily and stops at the first accepted
+    // pair. A zigzag polygon has its even vertices on one line (y = 0) and the odd ones above.
+    {
+        const int teeth = 600;
+        std::vector<Point> ring;
+        for (int i = 0; i <= 2 * teeth; ++i) ring.emplace_back(i, i % 2);
+        ring.emplace_back(2 * teeth, -1);
+        ring.emplace_back(0, -1);
+        const SimplePolygon P(ring);
+        // Stored index of the vertex at (x, y) (the ring is clockwise, so it is stored reversed).
+        auto at = [&](int x, int y) {
+            for (int i = 0; i < P.size(); ++i)
+                if (P.vertex(i) == Point(x, y)) return i;
+            throw std::logic_error("no such vertex");
+        };
+        std::vector<int> A, B;
+        for (int i = 0; i < 256; ++i) A.push_back(at(2 * i, 0)), B.push_back(at(512 + 2 * i, 0));  // disjoint, all collinear
+        for (int side : {-1, +1}) {
+            long calls = 0;
+            int ia = -1, ib = -1;
+            const std::function<bool(int, int)> first = [&](int, int) { return ++calls, true; };
+            check(detail::outer_tangent(P, A, B, side, ia, ib, &first) && calls == 1 && ia == 0 && ib == 0,
+                  "collinear retry stops at the first accepted pair, side " + std::to_string(side));
+        }
+        // Not collinear: one B vertex above the line's right end. Side -1 has no horizontal
+        // pair (every B point is right of every A point), so only the sloping edge's pairs
+        // reach the callback; side +1 accepts its first pair at once.
+        B.push_back(at(2 * 511 + 1, 1));
+        for (int side : {-1, +1}) {
+            long calls = 0;
+            int ia = -1, ib = -1;
+            const std::function<bool(int, int)> first = [&](int, int) { return ++calls, true; };
+            check(detail::outer_tangent(P, A, B, side, ia, ib, &first) && calls == 1,
+                  "retry stops at the first accepted pair (one point off the line), side " + std::to_string(side));
+        }
+        // The same shapes, smaller, against the exhaustive enumeration.
+        std::vector<int> a, b;
+        for (int i = 0; i < 64; ++i) a.push_back(at(2 * i, 0)), b.push_back(at(128 + 2 * i, 0));
+        for (bool above : {false, true}) {
+            if (above) b.push_back(at(2 * 127 + 1, 1));
+            for (int side : {-1, +1})
+                check(detail::supporting_pairs(P, a, b, side) == detail::supporting_pairs_exhaustive(P, a, b, side),
+                      std::string("zigzag supporting pairs") + (above ? " (one above)" : "") + ", side " + std::to_string(side));
+        }
+    }
     return prs_test::report("test_steiner_triangulation");
 }

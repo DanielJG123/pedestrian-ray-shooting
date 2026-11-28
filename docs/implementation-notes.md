@@ -128,10 +128,14 @@ ambiguous.
     chains' vertices (`detail::supporting_pairs`, issue #16): a supporting line through two
     distinct points contains a hull edge unless all are collinear, so the pairs are the
     cross-chain pairs on one hull edge, directed along it or against it by side. The
-    boundary is a monotone-chain hull that keeps collinear points, so this is
-    O(m log m + pairs) instead of the exhaustive O(m^3) for m chain vertices, with the same
-    pairs in the same order (tested against `detail::supporting_pairs_exhaustive`, kept as
-    the reference). On two 260-vertex chains of a convex parabola: 0.004 s against 18 s.
+    boundary is a monotone-chain hull that keeps collinear points. The pairs are generated
+    lazily in index order (`detail::for_each_supporting_pair`): each vertex's partners come
+    from a binary search on its edge's points by position, so pairs in the wrong direction
+    are never visited, and generation stops at the first admissible pair. The cost is
+    O(m log m) for m chain vertices plus O(q log q) for the q pairs tried, instead of the
+    exhaustive O(m^3); the pairs and their order are the same (tested against
+    `detail::supporting_pairs_exhaustive`, kept as the reference). On two 260-vertex chains
+    of a convex parabola: 0.004 s against 18 s.
   - The j-th ancestor with any admissible tangent (counted from the lowest) gives
     weight 2^−j to each of its tangent vertices on C. Each tangent also gives
     4^(i−j) to its vertex on the ancestor's chain.
