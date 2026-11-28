@@ -2,6 +2,8 @@
 // and the Steiner mesh passes the exact certificate in Mesh::finalize, for both weight
 // schemes.
 #include "check.hpp"
+
+#include <functional>
 #include "prs/ray_shooter.hpp"
 #include "prs/weights.hpp"
 
@@ -78,12 +80,63 @@ int main() {
         o.tangents_at_all_levels = true;
         try {
             const RayShooter r(std::vector<Point>{{2, 2}, {-1, 7}, {-5, 8}, {-4, 1}, {-4, -5}, {-1, -4}, {1, -5}, {9, -3}, {8, 1}}, o);
-            check(r.weight_stats().tangents_admitted > 0, "tangent ring: some tangent admitted");
+            // 46 before the retry existed, 47 with it (review follow-up).
+            check(r.weight_stats().tangents_admitted == 47, "tangent ring: the retried tangent is admitted");
             check(r.segment_inside(Point(-4, -5), Point(2, 2)) == r.segment_inside(Point(2, 2), Point(-4, -5)),
                   "tangent ring: segment symmetry");
         } catch (const std::exception& e) {
             check(false, std::string("tangent ring: ") + e.what());
         }
+    }
+    // Review follow-up: the certificate rejects a mesh with a disconnected (flat torus) component.
+    {
+        const SimplePolygon p(std::vector<Point>{{0, 0}, {2, 0}, {0, 2}});
+        Mesh m;
+        for (const auto& q : p.vertices()) m.add_point(q);
+        m.add_face(0, 1, 2);
+        for (int x = 10; x < 19; ++x) m.add_point(Point(x, 0));
+        auto v = [](int x, int y) { return 3 + (x % 3) * 3 + y % 3; };
+        for (int x = 0; x < 3; ++x)
+            for (int y = 0; y < 3; ++y) {
+                m.add_face(v(x, y), v(x + 1, y), v(x + 1, y + 1));
+                m.add_face(v(x, y), v(x + 1, y + 1), v(x, y + 1));
+            }
+        bool threw = false;
+        try {
+            m.finalize(p);
+        } catch (const std::exception&) {
+            threw = true;
+        }
+        check(threw, "the certificate rejects a disconnected component");
+    }
+    // Review follow-up: the tangent retry recovers the admissible pair. On the review's ring,
+    // chains [6, 0] and [4, 5, 6], side -1: the first supporting pair (6, 4) leaves P, and the
+    // retry finds (0, 6).
+    {
+        const std::vector<Point> ring{{2, 2}, {-1, 7}, {-5, 8}, {-4, 1}, {-4, -5}, {-1, -4}, {1, -5}, {9, -3}, {8, 1}};
+        const SimplePolygon P(ring);
+        const RayShooter rs(ring);
+        const std::vector<int> A{6, 0}, B{4, 5, 6};
+        int ia = -1, ib = -1;
+        const bool first = detail::outer_tangent(P, A, B, -1, ia, ib);
+        check(first && A[ia] == 6 && B[ib] == 4, "tangent ring: the first supporting pair is (6, 4)");
+        const std::function<bool(int, int)> admissible = [&](int x, int y) { return rs.segment_inside(P.vertex(A[x]), P.vertex(B[y])); };
+        check(!admissible(ia, ib), "tangent ring: (6, 4) is not admissible");
+        const bool again = detail::outer_tangent(P, A, B, -1, ia, ib, &admissible);
+        check(again && A[ia] == 0 && B[ib] == 6, "tangent ring: the retry finds the admissible pair (0, 6)");
+    }
+    // Review follow-up: the retry has no size cutoff (65 x 65 chains on a convex parabola ring).
+    {
+        std::vector<Point> ring;
+        for (int i = 0; i <= 129; ++i) ring.emplace_back(i, i * i);
+        const SimplePolygon P(ring);
+        std::vector<int> A, B;
+        for (int i = 0; i <= 64; ++i) A.push_back(i);
+        for (int i = 65; i <= 129; ++i) B.push_back(i);
+        const std::function<bool(int, int)> only = [&](int x, int y) { return A[x] == 64 && B[y] == 65; };
+        int ia = -1, ib = -1;
+        const bool ok = detail::outer_tangent(P, A, B, +1, ia, ib, &only);
+        check(ok && A[ia] == 64 && B[ib] == 65, "large chains: the retry tries every pair");
     }
     return prs_test::report("test_steiner_triangulation");
 }

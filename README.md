@@ -186,8 +186,9 @@ Every component has an independent exact check (`tests/`, run by `ctest`):
   random polygons.
 - **Shortest paths:** geodesics are compared with Dijkstra on the exact visibility
   graph: 84,000 vertex pairs, including rectilinear and grid-snapped polygons. The
-  visibility graph is exact; the path lengths are compared in floating point, to a
-  relative 1e-9, so this checks the hops exactly and the length optimality approximately.
+  visibility graph is exact; the path lengths are compared in floating point, to within
+  1e-9 (1 + d) for a geodesic length d (relative, with an absolute floor), so this checks
+  the hops exactly and the length optimality approximately.
 - **Triangulation certificate:** every Steiner triangulation passes one, checked
   exactly. Faces are counterclockwise, or flat with an interior middle vertex. Every
   polygon edge appears once, and the mesh is a disk. Vertex links are single fans, and
@@ -215,8 +216,9 @@ Every component has an independent exact check (`tests/`, run by `ctest`):
 - **Stabbing bound:** in convex polygons every chord crosses at most 2 log₂ n + 1
   triangles; other families are checked against 8 log₂ n + 8.
 
-`PRS_TEST_SCALE=k ctest` multiplies the number of random inputs by k (in every test that
-generates them). Continuous integration runs the default suite on every push and a 4× run
+`PRS_TEST_SCALE=k ctest` multiplies the number of random inputs by k in the tests that
+generate random polygons; `test_stabbing` instead raises its largest polygon size k-fold
+(adding sizes) and keeps 200 random rays per polygon. Continuous integration runs the default suite on every push and a 4× run
 weekly. The random generators (`tests/polygons.hpp`) use standard-library distributions,
 which differ between toolchains: a generator name and seed identify a polygon only on one
 toolchain; write out the ring to replay a failure elsewhere.
@@ -225,9 +227,11 @@ toolchain; write out the ring to replay a failure elsewhere.
 
 `tools/stabbing_benchmark.cpp` counts the triangles a ray crosses, from polygon
 vertices toward other vertices
-([data](docs/benchmarks/stabbing.csv); g++ 16.2 -O2, Windows 11; 400 sampled rays per
-polygon, the tool's default, up to n = 16,384). The columns are maxima over those sampled
-rays, not over every chord. In convex polygons every such ray crosses the polygon:
+([data](docs/benchmarks/stabbing.csv); g++ 16.2 -O2, Windows 11; up to n = 16,384). The
+archive was made with 300 sampled rays per polygon (`stabbing_benchmark <max n> 300`; the
+tool's default is 400): an independent rerun reproduced its walk-count columns with 300
+rays, and its means are not multiples of 1/400. The build timings were not reproduced.
+The columns are maxima over the sampled rays, not over every chord. In convex polygons every such ray crosses the polygon:
 
 | n | ordinary triangulation, worst ray | Hershberger–Suri, worst ray | build (s) |
 |---:|---:|---:|---:|
