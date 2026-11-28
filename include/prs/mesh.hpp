@@ -138,6 +138,24 @@ class Mesh {
             if (v >= n && fan_closing[v] != none) fail("Steiner point on the boundary");
         }
         if (static_cast<long>(used) - static_cast<long>(undirected) + F != 1) fail("mesh is not a disk");
+        // Connected: every face is reached from the faces on the polygon's edges through
+        // twins (review follow-up: a disconnected flat torus passed the counts above).
+        std::vector<char> seen(static_cast<size_t>(F), 0);
+        std::vector<int> stack;
+        for (int i = 0; i < n; ++i) {
+            const int f = dir.at({i, P.next(i)}) / 3;
+            if (!seen[static_cast<size_t>(f)]) seen[static_cast<size_t>(f)] = 1, stack.push_back(f);
+        }
+        while (!stack.empty()) {
+            const int f = stack.back();
+            stack.pop_back();
+            for (int k = 0; k < 3; ++k) {
+                const int t = twin[3 * f + k];
+                if (t != none && !seen[static_cast<size_t>(t / 3)]) seen[static_cast<size_t>(t / 3)] = 1, stack.push_back(t / 3);
+            }
+        }
+        for (int f = 0; f < F; ++f)
+            if (!seen[static_cast<size_t>(f)]) fail("face " + std::to_string(f) + " is not connected to the polygon");
     }
 
    private:

@@ -27,12 +27,12 @@ inline ChainWeights uniform_weights(const GeodesicDecomposition& D) {
 namespace detail {
 
 // The largest bit size of a coordinate's numerator plus denominator over P's vertices.
-inline int coordinate_bits(const SimplePolygon& P) {
+inline long coordinate_bits(const SimplePolygon& P) {
     size_t b = 0;
     for (int i = 0; i < P.size(); ++i)
         for (const Rational* c : {&P.vertex(i).x, &P.vertex(i).y})
             b = std::max(b, mpz_sizeinbase(c->get_num_mpz_t(), 2) + mpz_sizeinbase(c->get_den_mpz_t(), 2));
-    return static_cast<int>(b);
+    return static_cast<long>(b);
 }
 
 // Root of the ordered weight-balanced tree on edges lo..hi (Section 4.1): the unique i
@@ -94,6 +94,8 @@ inline SteinerTriangulation build_steiner_triangulation(const SimplePolygon& P, 
         return true;
     };
 
+    // The halving cap of the boomerang search (below), from P alone: computed once.
+    const long halvings = 80 + 8 * detail::coordinate_bits(P);
     for (int node = 0; node < static_cast<int>(D.triangle.size()); ++node) {
         const GeodesicTriangle& tau = D.triangle[node];
         if (tau.empty) continue;
@@ -149,8 +151,7 @@ inline SteinerTriangulation build_steiner_triangulation(const SimplePolygon& P, 
             // depends on the input's separation, which is at least 2^-O(B) for coordinates of B
             // bits; a fixed cap of 80 halvings rejected valid inputs with large denominators
             // (review, issue #3). The cap grows with the coordinates' size.
-            const int halvings = 80 + 8 * detail::coordinate_bits(P);
-            for (int q = 1; q <= halvings && !done; ++q) {
+            for (long q = 1; q <= halvings && !done; ++q) {
                 Rational t = scale;
                 t /= Rational(mpz_class(1) << q);
                 Point s[3];

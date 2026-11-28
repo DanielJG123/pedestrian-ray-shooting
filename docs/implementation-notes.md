@@ -120,8 +120,9 @@ ambiguous.
     with it.
   - When a pair of chains admits two outer common tangents, both are used.
   - A side can have several supporting pairs (when the chains share a vertex). If the one
-    found first is not admissible, every supporting pair on that side is tried and the
-    first admissible one is used (review, issue #3: a pair outside P hid an admissible one).
+    found first is not admissible, every supporting pair on that side is tried, with no
+    size cutoff, and the first admissible one is used (review, issue #3: a pair outside P
+    hid an admissible one).
   - The j-th ancestor with any admissible tangent (counted from the lowest) gives
     weight 2^−j to each of its tangent vertices on C. Each tangent also gives
     4^(i−j) to its vertex on the ancestor's chain.

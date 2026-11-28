@@ -58,8 +58,7 @@ inline bool outer_tangent(const SimplePolygon& P, const std::vector<int>& A, con
             if (wrong(A[a], B[b], x)) return false;
         return true;
     };
-    if (accept) {
-        if (A.size() * B.size() > 4096) return false;
+    if (accept) {  // every pair, without the size cutoff below (a rare retry)
         for (int x = 0; x < static_cast<int>(A.size()); ++x)
             for (int y = 0; y < static_cast<int>(B.size()); ++y)
                 if (valid(x, y) && (*accept)(x, y)) {
