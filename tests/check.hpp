@@ -28,6 +28,13 @@ inline void check(bool ok, const std::string& what) {
 }
 
 // PRS_TEST_SCALE=k multiplies the number of random inputs (default 1) for longer runs.
+// a / b in canonical form (GMP requires canonical operands; Rational(a, b) does not reduce).
+inline prs::Rational frac(long a, long b) {
+    prs::Rational r(a, b);
+    r.canonicalize();
+    return r;
+}
+
 inline int scale() {
     const char* v = std::getenv("PRS_TEST_SCALE");
     const int k = v ? std::atoi(v) : 1;

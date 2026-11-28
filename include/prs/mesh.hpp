@@ -58,6 +58,10 @@ class Mesh {
     // each interior point exactly once (degree argument), so the mesh is a triangulation.
     void finalize(const SimplePolygon& P) {
         polygon_vertices = P.size();
+        // The first n mesh points are P's vertices (review, issue #3: a translated copy passed).
+        if (static_cast<int>(point.size()) < P.size()) fail("fewer mesh points than polygon vertices");
+        for (int i = 0; i < P.size(); ++i)
+            if (!(point[i] == P.vertex(i))) fail("mesh point " + std::to_string(i) + " is not the polygon's vertex");
         const int F = static_cast<int>(face.size());
         const int H = 3 * F;
         twin.assign(H, none);

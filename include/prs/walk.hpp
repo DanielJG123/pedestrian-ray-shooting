@@ -195,6 +195,7 @@ class MeshWalker {
                     }
                     at = At::Vertex;
                     vertex = sgn(FT(ex * st.dx + ey * st.dy)) > 0 ? b : a;
+                    ++visits;  // the edge travelled along counts, as from a vertex (review, issue #3)
                 }
                 break;
             }

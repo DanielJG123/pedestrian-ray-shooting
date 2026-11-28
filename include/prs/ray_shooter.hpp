@@ -5,8 +5,11 @@
 //   prs::RayShooter rs({{0, 0}, {4, 0}, {4, 3}, {0, 3}});
 //   auto hit = rs.shoot(prs::Point(1, 1), prs::Point(1, 0));  // hit.t == 3, edge 1
 //
-// Query cost: one point location (expected O(log n)) and a walk that crosses O(log n)
-// triangles. Space O(n).
+// Query cost: one point location and a walk that crosses O(log n) triangles. Space O(n).
+// The point location is a randomized search structure built with a fixed seed (expected
+// O(log n) over random insertion orders); a source on the vertical line through a mesh
+// vertex can take an exact fallback that scans faces, O(n) at worst. Rays from a vertex
+// (shoot_from_vertex) or from an edge need no point location.
 #pragma once
 
 #include "point_location.hpp"
@@ -92,8 +95,11 @@ class RayShooter {
     }
 
     // True when the closed segment ab lies in the closed polygon.
+    // A false answer for either endpoint outside, in either order (review, issue #3: an outside
+    // first endpoint threw, from shoot's check of its source).
     bool segment_inside(const Point& a, const Point& b) const {
-        if (a == b) return locator_->locate(a).kind != PointLocator::Result::Outside;
+        if (locator_->locate(a).kind == PointLocator::Result::Outside) return false;
+        if (a == b) return true;
         const Hit h = shoot(a, Point(b.x - a.x, b.y - a.y));
         return h.t >= 1;
     }
