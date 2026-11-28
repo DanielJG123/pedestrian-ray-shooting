@@ -45,7 +45,9 @@ largest bit size of a vertex coordinate (numerator plus denominator), the build 
 `DegenerateInput`. A fixed cap of 80 was too small for valid inputs with large
 denominators: an exact affine squeeze of a six-vertex polygon by 2^78 needed 81 halvings,
 and by 2^192 needed 195 (review, issue #3). How close the Steiner point must come depends on
-the input's separation, at least 2^-O(B). The certificate does not depend
+the input's separation, at least 2^-O(B). The cap is computed in 64 bits and saturated just
+below GMP's largest shift (`detail::halving_cap`): in a 32-bit `long`, as on Windows, 80 + 8B
+overflowed from B = 2^28 (review follow-up, issue #3). The certificate does not depend
 on this search: whatever the placement, an invalid mesh is rejected.
 
 The paper's special cases are handled as follows:
