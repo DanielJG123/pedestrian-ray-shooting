@@ -117,9 +117,33 @@ installed prefix. If GMP lives outside the default search paths, add its prefix 
 `CMAKE_PREFIX_PATH` too, separated by a semicolon. For example, use
 `-DCMAKE_PREFIX_PATH="/path/to/prs;C:/msys64/mingw64"` with MSYS2.
 
-The package uses C++17 and is tested on Linux and macOS in CI. The release archive
-can be generated from a configured source build with
+The package uses C++17 and is tested on Linux, macOS, and Windows (MSYS2 MinGW-w64) in
+CI. The release archive can be generated from a configured source build with
 `cpack --config build/CPackConfig.cmake`.
+
+### Reproducing the Windows MSYS2 CI check locally
+
+From an MSYS2 **MINGW64** shell (with `mingw-w64-x86_64-gcc`, `mingw-w64-x86_64-cmake`,
+`mingw-w64-x86_64-ninja`, and `mingw-w64-x86_64-gmp` installed):
+
+```sh
+mingw="$(cygpath -m /mingw64)"
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$mingw"
+cmake --build build
+ctest --test-dir build --output-on-failure --no-tests=error -j 4 \
+  -R '^(test_polygon|test_semantics|test_collinear|test_visibility|test_field_ray_shooter)$'
+./build/example_basic
+
+prefix="$(cygpath -m "${TMPDIR:-/tmp}/prs-install")"
+relocated="$(cygpath -m "${TMPDIR:-/tmp}/prs-relocated")"
+rm -rf "$prefix" "$relocated"
+cmake --install build --prefix "$prefix"
+mv "$prefix" "$relocated"
+cmake -S tests/package_consumer -B build/package-consumer -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$relocated;$mingw"
+cmake --build build/package-consumer
+ctest --test-dir build/package-consumer --output-on-failure --no-tests=error
+```
 
 ## Interface
 

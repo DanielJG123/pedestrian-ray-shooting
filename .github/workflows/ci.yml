@@ -41,3 +41,48 @@ jobs:
             -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/prs-relocated;$(brew --prefix 2>/dev/null || echo /usr)"
           cmake --build build/package-consumer
           ctest --test-dir build/package-consumer --output-on-failure
+
+  test-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: >-
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-cmake
+            mingw-w64-x86_64-ninja
+            mingw-w64-x86_64-gmp
+      - name: Configure
+        run: |
+          mingw="$(cygpath -m /mingw64)"
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$mingw"
+      - name: Build
+        run: cmake --build build
+      - name: Test (representative subset)
+        run: |
+          ctest --test-dir build --output-on-failure --no-tests=error -j 4 \
+            -R '^(test_polygon|test_semantics|test_collinear|test_visibility|test_field_ray_shooter)$'
+        env:
+          PRS_TEST_SCALE: '1'
+      - name: Example
+        run: ./build/example_basic
+      - name: Test relocated CMake package
+        run: |
+          prefix="$(cygpath -m "$RUNNER_TEMP/prs-install")"
+          relocated="$(cygpath -m "$RUNNER_TEMP/prs-relocated")"
+          mingw="$(cygpath -m /mingw64)"
+          rm -rf "$prefix" "$relocated"
+          cmake --install build --prefix "$prefix"
+          mv "$prefix" "$relocated"
+          cmake -S tests/package_consumer -B build/package-consumer -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$relocated;$mingw"
+          cmake --build build/package-consumer
+          ctest --test-dir build/package-consumer --output-on-failure --no-tests=error
