@@ -23,6 +23,7 @@
 #include <initializer_list>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <optional>
 
 namespace prs {
@@ -56,9 +57,24 @@ struct Options {
 
 // Counts of point location's degenerate fallback (diagnostics; safe under concurrent queries).
 struct LocateStats {
-    long fallbacks = 0;     // queries that took the fallback
-    long faces_tested = 0;  // exact containment tests it made
+    long fallbacks = 0;      // queries that took the fallback
+    long faces_tested = 0;   // exact containment tests it made
+    long failed_builds = 0;  // face-index builds that threw std::bad_alloc (the scan was used)
 };
+
+namespace detail {
+// Tests only: the number of face-index builds still to fail. While it is positive, each build
+// throws std::bad_alloc after its first node, and it is decremented (review of #28).
+inline std::atomic<int>& face_index_faults() {
+    static std::atomic<int> n{0};
+    return n;
+}
+inline void face_index_fault_point() {
+    auto& n = face_index_faults();
+    for (int k = n.load(); k > 0;)
+        if (n.compare_exchange_weak(k, k - 1)) throw std::bad_alloc();
+}
+}  // namespace detail
 
 class RayShooter {
    public:
@@ -108,7 +124,9 @@ class RayShooter {
     const Mesh& mesh() const { return steiner_->mesh; }
     const GeodesicDecomposition& decomposition() const { return *D_; }
     const WeightStats& weight_stats() const { return wstats_; }
-    LocateStats locate_stats() const { return {index_->fallbacks.load(), index_->faces_tested.load()}; }
+    LocateStats locate_stats() const {
+        return {index_->fallbacks.load(), index_->faces_tested.load(), index_->failed_builds.load()};
+    }
     // Number of Steiner meshes built: one when no tangent queries are needed, two when a
     // bootstrap mesh runs the admissibility test (issue #11). For tests and benchmarking.
     int mesh_builds() const { return mesh_builds_; }
@@ -155,21 +173,22 @@ class RayShooter {
     }
 
     // A bounding-box tree over the proper faces, for the fallback (issue #15). Exact Rational
-    // boxes; built once, on the first fallback (std::call_once), and never changed after, so
-    // concurrent queries can share it. Held by pointer so that RayShooter stays movable.
-    struct FaceIndex {
+    // boxes; built on the first fallback into a temporary, and published (an atomic pointer,
+    // under a mutex) only once complete, so concurrent queries share a finished tree and never
+    // see a partial one. A build that throws (say std::bad_alloc) publishes nothing: that
+    // query uses the exact scan, and a later one tries again (review of #28: std::call_once
+    // left partial state, and on MinGW a retry after a throwing call_once hangs). Held by
+    // pointer so that RayShooter stays movable.
+    struct FaceTree {
         struct Node {
             Rational x0, y0, x1, y1;    // closed box
             int left = -1, right = -1;  // children, or -1 at a leaf
             int begin = 0, end = 0;     // a leaf's range in `faces`
         };
-        bool enabled = true;
-        std::once_flag once;
         std::vector<Node> nodes;
         std::vector<int> faces;
-        std::atomic<long> fallbacks{0}, faces_tested{0};
 
-        void build(const Mesh& M) {
+        explicit FaceTree(const Mesh& M) {
             for (int f = 0; f < static_cast<int>(M.face.size()); ++f)
                 if (!M.flat[f]) faces.push_back(f);
             if (!faces.empty()) make(M, 0, static_cast<int>(faces.size()));
@@ -191,6 +210,7 @@ class RayShooter {
             const int id = static_cast<int>(nodes.size());
             const bool by_x = nd.x1 - nd.x0 >= nd.y1 - nd.y0;
             nodes.push_back(nd);
+            detail::face_index_fault_point();  // tests: an injected failure after a partial build
             if (e - b <= 4) {
                 nodes[static_cast<size_t>(id)].begin = b;
                 nodes[static_cast<size_t>(id)].end = e;
@@ -219,6 +239,28 @@ class RayShooter {
             return id;
         }
     };
+    struct FaceIndex {
+        bool enabled = true;
+        std::mutex build_mutex;
+        std::unique_ptr<const FaceTree> owned;      // written under build_mutex, once
+        std::atomic<const FaceTree*> tree{nullptr};  // published after a complete build
+        std::atomic<long> fallbacks{0}, faces_tested{0}, failed_builds{0};
+
+        // The finished tree, building it if needed; nullptr if the build failed.
+        const FaceTree* get(const Mesh& M) {
+            if (const FaceTree* t = tree.load(std::memory_order_acquire)) return t;
+            const std::lock_guard<std::mutex> lock(build_mutex);
+            if (const FaceTree* t = tree.load(std::memory_order_relaxed)) return t;
+            try {
+                owned = std::make_unique<const FaceTree>(M);
+            } catch (const std::bad_alloc&) {
+                failed_builds.fetch_add(1, std::memory_order_relaxed);
+                return nullptr;
+            }
+            tree.store(owned.get(), std::memory_order_release);
+            return owned.get();
+        }
+    };
 
     // The first proper face, in index order, whose closure contains q (exact orientation
     // tests); -1 if none. With the index only faces whose boxes contain q are tested, and the
@@ -235,20 +277,20 @@ class RayShooter {
             return true;
         };
         int best = -1;
-        if (!X.enabled) {
+        const FaceTree* T = X.enabled ? X.get(M) : nullptr;
+        if (!T) {  // the reference scan, or the index could not be built
             for (int f = 0; f < static_cast<int>(M.face.size()) && best < 0; ++f)
                 if (!M.flat[f] && contains(f)) best = f;
         } else {
-            std::call_once(X.once, [&] { X.build(M); });
             std::vector<int> stack;
-            if (!X.nodes.empty()) stack.push_back(0);
+            if (!T->nodes.empty()) stack.push_back(0);
             while (!stack.empty()) {
-                const auto& nd = X.nodes[static_cast<size_t>(stack.back())];
+                const auto& nd = T->nodes[static_cast<size_t>(stack.back())];
                 stack.pop_back();
                 if (q.x < nd.x0 || q.x > nd.x1 || q.y < nd.y0 || q.y > nd.y1) continue;
                 if (nd.left < 0) {
                     for (int i = nd.begin; i < nd.end; ++i) {
-                        const int f = X.faces[static_cast<size_t>(i)];
+                        const int f = T->faces[static_cast<size_t>(i)];
                         if ((best < 0 || f < best) && contains(f)) best = f;
                     }
                 } else {

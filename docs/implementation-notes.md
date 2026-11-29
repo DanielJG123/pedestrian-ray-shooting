@@ -157,8 +157,11 @@ triangulation:
 4. If every start is aligned, or the trapezoid has zero width (a point on the vertical
    line through a mesh vertex), the fallback finds the first proper face, in index order,
    whose closure contains the point. It searches a bounding-box tree over the proper
-   faces, with exact rational boxes, built on the first fallback (`std::call_once`) and
-   read-only after, so concurrent queries share it (issue #15). It returns the face an
+   faces, with exact rational boxes, built on the first fallback into a temporary and
+   published only when complete (a mutex and an atomic pointer), so concurrent queries share
+   a finished tree (issue #15). A build that throws `std::bad_alloc` publishes nothing: that
+   query uses the exact scan and a later one retries (review of #28; `std::call_once` kept
+   partial state, and on MinGW a retry after a throwing `call_once` hangs). It returns the face an
    exact scan would: the smallest index among the faces, whose boxes contain the point,
    that contain it. A degenerate point can still meet O(n) boxes, but typically meets a
    few. `Options::index_fallback = false` restores the scan (the tests' reference), and

@@ -105,7 +105,7 @@ int main() {
                 }
             for (const auto& q : qs) {
                 if (!contains_closed(fast->polygon(), q)) continue;
-                for (const Point d : {Point(1, 0), Point(0, 1), Point(-1, 0), Point(0, -1), Point(exact(H(g) - 0.5), exact(H(g) - 0.5))}) {
+                for (const Point& d : {Point(1, 0), Point(0, 1), Point(-1, 0), Point(0, -1), Point(exact(H(g) - 0.5), exact(H(g) - 0.5))}) {
                     if (d.x == 0 && d.y == 0) continue;
                     const Hit a = fast->shoot(q, d), b = scan->shoot(q, d);
                     check(a.kind == b.kind && a.index == b.index && a.t == b.t && a.foot == b.foot && a.faces_visited == b.faces_visited,
@@ -121,6 +121,35 @@ int main() {
         std::cout << "fallback: " << rays << " rays, " << with.fallbacks << " fallbacks; faces tested " << with.faces_tested
                   << " with the index, " << without.faces_tested << " by the scan" << std::endl;
         check(with.fallbacks > 0, "the fallback was exercised");
+        // Review of #28: a face-index build that fails (std::bad_alloc after a partial build)
+        // publishes nothing; that query is answered by the scan, and the next one builds the
+        // index and answers from it. On the review's cross, the source (1, 3/2) takes the
+        // fallback (a zero-width trapezoid).
+        {
+            const std::vector<Point> cross{{1, 0}, {2, 0}, {2, 1}, {3, 1}, {3, 2}, {2, 2},
+                                           {2, 3}, {1, 3}, {1, 2}, {0, 2}, {0, 1}, {1, 1}};
+            Options o;
+            o.index_fallback = false;
+            const RayShooter scan(cross, o);
+            const RayShooter fast(cross);
+            const Point q(1, Rational(3, 2)), d(1, 0);
+            const Hit want = scan.shoot(q, d);
+            detail::face_index_faults() = 1;
+            bool ok = true;
+            for (int k = 0; k < 2; ++k) {
+                try {
+                    const Hit h = fast.shoot(q, d);
+                    ok = ok && h.kind == want.kind && h.index == want.index && h.t == want.t && h.foot == want.foot;
+                } catch (const std::exception& e) {
+                    ok = false;
+                    std::cout << "fallback after a failed index build: " << e.what() << std::endl;
+                }
+            }
+            detail::face_index_faults() = 0;
+            const LocateStats st = fast.locate_stats();
+            check(ok, "a fallback query is answered correctly after a failed index build, and after the retry");
+            check(st.failed_builds == 1 && st.fallbacks == 2, "one failed build, then a successful one");
+        }
         check(with.faces_tested < without.faces_tested, "the index tests fewer faces");
     }
     return prs_test::report("test_point_location");
