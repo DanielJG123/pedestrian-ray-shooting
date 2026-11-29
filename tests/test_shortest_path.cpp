@@ -57,6 +57,9 @@ int main() {
             }
             for (int dst = 0; dst < n; ++dst) {
                 const auto p = G.path(src, dst);
+                // Issue #14: the direct paths (adjacent vertices, strictly convex polygons) are
+                // the funnel's.
+                check(p == G.funnel_path(src, dst), name + ": path differs from the funnel's");
                 double L = 0;
                 bool hops = p.front() == src && p.back() == dst;
                 for (size_t i = 0; i + 1 < p.size(); ++i) {

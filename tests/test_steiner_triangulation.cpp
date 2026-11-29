@@ -157,6 +157,100 @@ int main() {
         const bool ok = detail::outer_tangent(P, A, B, +1, ia, ib, &only);
         check(ok && A[ia] == 64 && B[ib] == 65, "large chains: the retry tries every pair");
     }
+    // Issue #16: the retry's supporting pairs, from the convex hull, equal the exhaustive
+    // enumeration (pairs and order), on both sides: random vertex sets of random polygons,
+    // overlapping (shared vertices), single points, and grid polygons with many collinear
+    // vertices, including sets that are all collinear.
+    {
+        std::mt19937_64 g(16);
+        long sets = 0, pairs = 0, collinear_sets = 0;
+        auto compare = [&](const SimplePolygon& P, const std::vector<int>& A, const std::vector<int>& B, const std::string& what) {
+            for (int side : {-1, +1}) {
+                const auto fast = detail::supporting_pairs(P, A, B, side);
+                const auto ref = detail::supporting_pairs_exhaustive(P, A, B, side);
+                check(fast == ref, what + ": supporting pairs differ from the exhaustive ones, side " + std::to_string(side));
+                pairs += static_cast<long>(ref.size());
+            }
+            ++sets;
+        };
+        std::vector<std::pair<std::string, prs_test::Ring>> rings;
+        for (unsigned seed = 1; seed <= 6; ++seed) {
+            rings.emplace_back("star " + std::to_string(seed), prs_test::star(24, seed));
+            rings.emplace_back("lattice " + std::to_string(seed), prs_test::lattice(40, seed, 6));
+            rings.emplace_back("histogram " + std::to_string(seed), prs_test::histogram(12, seed));
+        }
+        for (const auto& [name, ring] : rings) {
+            auto P = prs_test::polygon_or_null(ring);
+            if (!P) continue;
+            const int n = P->size();
+            std::uniform_int_distribution<int> vertex(0, n - 1), size(1, std::min(n, 9));
+            auto pick = [&] {
+                std::vector<int> v;
+                for (int k = size(g); k-- > 0;) v.push_back(vertex(g));
+                return v;
+            };
+            for (int trial = 0; trial < 60; ++trial) compare(*P, pick(), pick(), name);
+            // All collinear: vertices on one line, split between the chains (one shared).
+            for (int i = 0; i < n; ++i)
+                for (int j = i + 1; j < n; ++j) {
+                    std::vector<int> line;
+                    for (int w = 0; w < n; ++w)
+                        if (orient(P->vertex(i), P->vertex(j), P->vertex(w)) == 0) line.push_back(w);
+                    if (line.size() < 3 || line[0] != i || line[1] != j) continue;  // each line once
+                    const std::vector<int> A(line.begin(), line.begin() + static_cast<long>(line.size() / 2 + 1));
+                    const std::vector<int> B(line.begin() + static_cast<long>(line.size() / 2), line.end());
+                    compare(*P, A, B, name + " (collinear)");
+                    ++collinear_sets;
+                }
+        }
+        std::cout << "supporting pairs: " << sets << " sets (" << collinear_sets << " all collinear), " << pairs << " pairs\n";
+        check(collinear_sets > 0, "supporting pairs: some all-collinear sets were tested");
+    }
+    // Review of #26: the retry generates candidates lazily and stops at the first accepted
+    // pair. A zigzag polygon has its even vertices on one line (y = 0) and the odd ones above.
+    {
+        const int teeth = 600;
+        std::vector<Point> ring;
+        for (int i = 0; i <= 2 * teeth; ++i) ring.emplace_back(i, i % 2);
+        ring.emplace_back(2 * teeth, -1);
+        ring.emplace_back(0, -1);
+        const SimplePolygon P(ring);
+        // Stored index of the vertex at (x, y) (the ring is clockwise, so it is stored reversed).
+        auto at = [&](int x, int y) {
+            for (int i = 0; i < P.size(); ++i)
+                if (P.vertex(i) == Point(x, y)) return i;
+            throw std::logic_error("no such vertex");
+        };
+        std::vector<int> A, B;
+        for (int i = 0; i < 256; ++i) A.push_back(at(2 * i, 0)), B.push_back(at(512 + 2 * i, 0));  // disjoint, all collinear
+        for (int side : {-1, +1}) {
+            long calls = 0;
+            int ia = -1, ib = -1;
+            const std::function<bool(int, int)> first = [&](int, int) { return ++calls, true; };
+            check(detail::outer_tangent(P, A, B, side, ia, ib, &first) && calls == 1 && ia == 0 && ib == 0,
+                  "collinear retry stops at the first accepted pair, side " + std::to_string(side));
+        }
+        // Not collinear: one B vertex above the line's right end. Side -1 has no horizontal
+        // pair (every B point is right of every A point), so only the sloping edge's pairs
+        // reach the callback; side +1 accepts its first pair at once.
+        B.push_back(at(2 * 511 + 1, 1));
+        for (int side : {-1, +1}) {
+            long calls = 0;
+            int ia = -1, ib = -1;
+            const std::function<bool(int, int)> first = [&](int, int) { return ++calls, true; };
+            check(detail::outer_tangent(P, A, B, side, ia, ib, &first) && calls == 1,
+                  "retry stops at the first accepted pair (one point off the line), side " + std::to_string(side));
+        }
+        // The same shapes, smaller, against the exhaustive enumeration.
+        std::vector<int> a, b;
+        for (int i = 0; i < 64; ++i) a.push_back(at(2 * i, 0)), b.push_back(at(128 + 2 * i, 0));
+        for (bool above : {false, true}) {
+            if (above) b.push_back(at(2 * 127 + 1, 1));
+            for (int side : {-1, +1})
+                check(detail::supporting_pairs(P, a, b, side) == detail::supporting_pairs_exhaustive(P, a, b, side),
+                      std::string("zigzag supporting pairs") + (above ? " (one above)" : "") + ", side " + std::to_string(side));
+        }
+    }
     // Issue #11: paper weights that need no tangent queries must not pay for a bootstrap
     // uniform mesh. mesh_builds() counts the Steiner meshes built: 1 when the bootstrap is
     // skipped, 2 when it runs.

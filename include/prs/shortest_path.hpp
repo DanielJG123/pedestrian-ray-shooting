@@ -42,6 +42,16 @@ class GeodesicOracle {
     // edge passes through a vertex.
     std::vector<int> path(int u, int v) const {
         if (u == v) return {u};
+        // Direct (issue #14): adjacent vertices are joined by their edge, and in a strictly
+        // convex polygon every pair by a chord; no vertex lies on either, so no straight bend.
+        if (v == P_.next(u) || u == P_.next(v) || P_.strictly_convex()) return {u, v};
+        return funnel_path(u, v);
+    }
+
+    // The same path by the funnel on the sleeve, for every pair (the reference for path's
+    // direct cases in the tests).
+    std::vector<int> funnel_path(int u, int v) const {
+        if (u == v) return {u};
         std::vector<int> seq = sleeve(T_.vertex_triangle[u], T_.vertex_triangle[v]);
         auto has = [&](int t, int w) { return T_.tri[t][0] == w || T_.tri[t][1] == w || T_.tri[t][2] == w; };
         size_t lo = 0, hi = seq.size();  // [lo, hi)
