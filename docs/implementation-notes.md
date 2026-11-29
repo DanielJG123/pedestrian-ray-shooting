@@ -239,7 +239,15 @@ in O(n^2), rather than extending Algorithm 1's case analysis:
    boundary of the visible region's closure, but not visible (the strict definition).
 
 `VisibilityMode` chooses per call: `Auto` checks V0 (O(n log n)), `AssumeGeneralPosition`
-runs Algorithm 1 without the check, and `General` runs the general algorithm.
+runs Algorithm 1 without the check, and `General` runs the general algorithm. On a
+strictly convex polygon (`SimplePolygon::strictly_convex()`, no reflex vertex, decided
+exactly at construction) `Auto` emits the chain directly: the boundary from z's successor
+to its predecessor, every vertex visible, none hidden, in O(n) with no sort (issue #14).
+It is the chain Algorithm 1 gives there, since no three vertices of a strictly convex
+polygon are collinear. Geodesics take the same shortcut: `GeodesicOracle::path` returns
+the chord for adjacent vertices (their edge) and for any pair on a strictly convex
+polygon, with no sleeve; `funnel_path` is the funnel for every pair (the tests'
+reference).
 
 **Tests** (`test_visibility`):
 - The corpus now includes histogram and lattice polygons and two floor plans: 4,357

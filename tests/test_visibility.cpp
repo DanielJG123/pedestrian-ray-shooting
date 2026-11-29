@@ -166,5 +166,51 @@ int main() {
     }
     std::cout << "viewpoints " << viewpoints << " (" << degenerate << " where V0 fails, general algorithm; " << hidden
               << " hidden chain points), Joe and Simpson's edges scanned " << scanned << " for total size " << size << "\n";
+    // Issue #14: on strictly convex polygons Auto emits the boundary directly; it must equal
+    // Joe and Simpson's chain (AssumeGeneralPosition: V0 holds there) and the general
+    // algorithm's, in both windings, from a triangle to a large ring. Concave polygons are
+    // never classified convex.
+    {
+        long convex_views = 0;
+        std::vector<std::pair<std::string, prs_test::Ring>> rings{{"triangle", {{0, 0}, {3, 1}, {1, 2}}}};
+        for (unsigned seed = 0; seed < 12; ++seed) rings.emplace_back("convex " + std::to_string(seed), prs_test::convex(4 + 5 * static_cast<int>(seed), seed));
+        rings.emplace_back("convex 600", prs_test::convex(600, 99));
+        auto same = [](const VisibilityPolygon& x, const VisibilityPolygon& y) {
+            if (x.chain.size() != y.chain.size()) return false;
+            for (size_t k = 0; k < x.chain.size(); ++k)
+                if (!(x.chain[k].p == y.chain[k].p) || x.chain[k].vertex != y.chain[k].vertex ||
+                    x.chain[k].edge != y.chain[k].edge || x.chain[k].hidden != y.chain[k].hidden)
+                    return false;
+            return true;
+        };
+        for (const auto& [name, ring0] : rings)
+            for (bool clockwise : {false, true}) {
+                prs_test::Ring ring = ring0;
+                if (clockwise) std::reverse(ring.begin(), ring.end());
+                auto P = prs_test::polygon_or_null(ring);
+                if (!P) continue;
+                check(P->strictly_convex(), name + ": classified strictly convex");
+                const int n = P->size();
+                for (int z = 0; z < n; z += (n > 60 ? 37 : 1)) {
+                    const auto fast = visibility_from_vertex(*P, z);
+                    check(same(fast, visibility_from_vertex(*P, z, VisibilityMode::AssumeGeneralPosition)),
+                          name + ": the direct chain differs from Joe and Simpson's at " + std::to_string(z));
+                    if (n <= 60)
+                        check(same(fast, visibility_from_vertex(*P, z, VisibilityMode::General)),
+                              name + ": the direct chain differs from the general algorithm's at " + std::to_string(z));
+                    ++convex_views;
+                }
+            }
+        long concave = 0;
+        for (const auto& [name, ring] : prs_test::corpus(30, 4, true)) {
+            auto P = prs_test::polygon_or_null(ring);
+            if (!P) continue;
+            bool reflex = false;
+            for (int i = 0; i < P->size(); ++i) reflex = reflex || P->is_reflex(i);
+            check(P->strictly_convex() == !reflex, name + ": convexity classification");
+            concave += reflex;
+        }
+        std::cout << "convex: " << convex_views << " viewpoints compared; " << concave << " concave polygons classified" << std::endl;
+    }
     return prs_test::report("test_visibility");
 }
