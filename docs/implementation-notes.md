@@ -232,17 +232,36 @@ The viewpoint is a polygon vertex, which the report's Section 5 covers:
 - polar angles are measured from the direction z→v_0;
 - θ(v_n), the interior angle at z, replaces 2π in (V3) and SCANB.
 
-Angular displacements are kept exactly as a pair (whole turns, direction) and updated
-with formula (1.1) from the sign of each turn. Intersection points are exact rationals.
+Angular displacements are kept exactly as a stack-aligned pair (whole turns, direction)
+and updated with formula (1.1) from the sign of each turn. Intersection points are exact
+rationals.
 
-A configuration outside the report's assumptions raises `DegenerateInput`, for example
-a scan reaching the last edge without exiting. No such configuration occurred in the
-tests where the report's assumption (V0) holds: no two vertices other than the viewpoint are
-collinear with it. The report's 1985 companion describes the extra cases for its
-Algorithm 2; they are not implemented.
+**Viewpoints where V0 fails — O(n) extension** (issue #2): Algorithm 1 is extended to
+handle equal polar angles around the viewpoint (collinear vertices and radial edges) in
+the same O(n) pass, without any O(n log n) V0 pre-check or O(n^2) fallback:
+- **(V3) and (V3-eq):** when LEFT steps onto or past the ray θ(v_n), `(V3)` clamps an
+  edge crossing θ(v_n) or pops a vertex past a stack point already on θ(v_n) and enters
+  SCANB; `(V3-eq)` handles a vertex already on θ(v_n) (inward radial step stays in LEFT,
+  convex CW turn enters RIGHT, otherwise SCANB).
+- **LEFT radial ties:** edges along the current ray (`turn(z, v_i, v_{i+1}) == 0`) are
+  pushed directly in LEFT.
+- **RIGHT ties:** when α(v_i) matches a maximal contiguous same-ray run `S[tie_lo..tie_hi]`,
+  an inward run is kept intact, while an outward run is truncated to its prefix strictly
+  closer than v_i (retaining the next farther stack point as the far endpoint if `(R3)`
+  or a radial step follows into SCANC/RIGHT). Crossing an outward window at v_i into
+  α < α(v_i) enters SCAND like `(R4)`; returning through an outward window in SCANC pops
+  its far endpoint and enters SCAND.
+- **SCAN grazing and radial edges:** SCANA (tracking both `ray_hi` and `ray_lo = ray_hi - 1 turn`
+  and re-anchoring onto `ray_hi` on `(A1)`/`(A2)`), SCANB, SCANC, and SCAND handle
+  vertices landing directly on the target ray or open window: reflex grazing bounces push
+  the vertex onto S and keep scanning, convex bounces shorten the window or enter SCAND,
+  and radial edges along the target ray advance monotonically without double-scanning.
+- **`hidden` pass in O(n):** a single linear sweep over maximal same-ray runs of the final
+  chain marks every polygon vertex (excluding z's two neighbours) strictly behind the
+  nearest endpoint of its run as `hidden`.
 
-**Viewpoints where V0 fails** (issue #1) use a separate algorithm, `detail::visibility_general`,
-in O(n^2), rather than extending Algorithm 1's case analysis:
+**Independent O(n^2) oracle** (issue #1): `detail::visibility_general` is retained as an
+independent exact reference algorithm selectable via `VisibilityMode::General`:
 1. Sort the directions from z to the other vertices in the closed interior angle at z,
    counterclockwise from z→v_0, merging equal directions.
 2. Between two consecutive directions no vertex is seen, so one edge is the first hit: found
@@ -255,25 +274,24 @@ in O(n^2), rather than extending Algorithm 1's case analysis:
 4. A chain vertex with a nearer boundary point on its own ray is marked `hidden`: on the
    boundary of the visible region's closure, but not visible (the strict definition).
 
-`VisibilityMode` chooses per call: `Auto` checks V0 (O(n log n)), `AssumeGeneralPosition`
-runs Algorithm 1 without the check, and `General` runs the general algorithm. On a
-strictly convex polygon (`SimplePolygon::strictly_convex()`, no reflex vertex, decided
-exactly at construction) `Auto` emits the chain directly: the boundary from z's successor
-to its predecessor, every vertex visible, none hidden, in O(n) with no sort (issue #14).
-It is the chain Algorithm 1 gives there, since no three vertices of a strictly convex
-polygon are collinear. Geodesics take the same shortcut: `GeodesicOracle::path` returns
+`VisibilityMode` chooses per call: `Auto` takes the direct O(n) shortcut on strictly convex
+polygons (`SimplePolygon::strictly_convex()`, issue #14) and runs tie-safe Algorithm 1
+directly in O(n) otherwise (no V0 sort); `AssumeGeneralPosition` runs tie-safe Algorithm 1
+directly in O(n) without the convex shortcut; `General` runs the O(n^2) oracle.
+`visibility_general_position(P, z)` remains available as a helper for callers that want to
+test V0 explicitly. Geodesics take the same convex shortcut: `GeodesicOracle::path` returns
 the chord for adjacent vertices (their edge) and for any pair on a strictly convex
 polygon, with no sleeve; `funnel_path` is the funnel for every pair (the tests'
 reference).
 
 **Tests** (`test_visibility`):
-- The corpus now includes histogram and lattice polygons and two floor plans: 4,357
-  viewpoints, 151 of them violating V0, with 126 hidden chain points.
-- Every viewpoint is checked against the brute force: visible vertices, labels, order,
-  monotonicity along each sight line, and the first boundary point along random directions
-  and directions through every vertex.
-- On the 4,206 viewpoints where V0 holds, the general algorithm gives exactly Algorithm 1's
-  chain.
+- The corpus includes histogram and lattice polygons, two floor plans, multi-turn
+  rectilinear spirals, aligned combs, a diagonal staircase, and targeted grazing/radial-tie
+  regressions, plus an 804-vertex non-V0 aligned comb scaling check.
+- Every viewpoint (both V0 and non-V0) is checked against the brute force (visible vertices,
+  labels, order, monotonicity along each sight line, first boundary point along random and
+  vertex directions), against `edges_scanned <= n`, and for exact chain equality with the
+  independent `VisibilityMode::General` O(n^2) oracle.
 - Planted bugs: never marking vertices hidden gives 77 failures, stopping at the first
   vertex on a sight line 3,604, and listing a sight line's vertices in the wrong direction 2.
 

@@ -1,8 +1,10 @@
-// Visibility polygons from every vertex against brute force: the set of visible vertices,
-// and, along random directions and directions through every vertex, the first point of the
-// polygon boundary seen from the viewpoint. Viewpoints where V0 fails (collinear vertices:
-// histogram, lattice and floor-plan polygons) use the general algorithm; where V0 holds, the
-// general algorithm must give exactly Joe and Simpson's chain.
+// Visibility polygons from every vertex against brute force and the independent O(n^2)
+// general oracle: the set of visible vertices, exact chain equality (points, vertex/edge
+// labels, order, hidden flags), linear scan count (edges_scanned <= n), and along random
+// directions and directions through every vertex, the first point of the polygon boundary
+// seen from the viewpoint. Covers both general-position (V0) and degenerate non-V0
+// viewpoints (histograms, lattice polygons, floor plans, aligned combs, rectilinear spirals,
+// and grazing-ray regressions).
 #include "check.hpp"
 #include "prs/visibility.hpp"
 
@@ -59,6 +61,76 @@ int main() {
     for (int n = 4; n <= 8; ++n)
         for (unsigned seed = 0; seed < 80; ++seed)
             polygons.push_back({"sharp star(" + std::to_string(n) + ", " + std::to_string(seed) + ")", prs_test::star(n, seed, 0.02)});
+    // Issue #2 adversarial non-V0 fixtures: multi-turn rectilinear spirals (collinear on all
+    // axes and diagonals, exercising ray_lo and multi-turn SCANA/SCAND), aligned multi-tooth
+    // combs, diagonal staircase, and targeted tie regressions (forward-window (R3)/SCANC->SCAND,
+    // SCAND inward radial exit, RIGHT backward radial step, (V3) on theta_n_, (V3-eq) L3).
+    for (int turns = 1; turns <= 3; ++turns) {
+        prs_test::Ring sp;
+        sp.push_back({0, 0});
+        for (int t = 1; t <= turns; ++t) {
+            const double k = 2 * t;
+            sp.push_back({k, -k + 2});
+            sp.push_back({k, k});
+            sp.push_back({-k, k});
+            sp.push_back({-k, -k});
+        }
+        const double K = 2 * turns;
+        sp.push_back({K + 1, -K});
+        sp.push_back({K + 1, K + 1});
+        for (int t = turns; t >= 1; --t) {
+            const double k = 2 * t;
+            sp.push_back({-k - 1, k + 1});
+            sp.push_back({-k - 1, -k - 1});
+            sp.push_back({k - 1, -k - 1});
+            sp.push_back({k - 1, k - 1});
+        }
+        sp.push_back({0, 1});
+        polygons.push_back({"rectilinear spiral " + std::to_string(turns), sp});
+        prs_test::Ring mir = sp;
+        for (auto& [x, y] : mir) x = -x;
+        polygons.push_back({"rectilinear spiral mirrored " + std::to_string(turns), mir});
+    }
+    {
+        prs_test::Ring comb;
+        const int teeth = 5;
+        comb.push_back({0, 0});
+        comb.push_back({2 * teeth + 2, 0});
+        comb.push_back({2 * teeth + 2, 4});
+        for (int t = teeth - 1; t >= 0; --t) {
+            comb.push_back({2 * t + 3, 4});
+            comb.push_back({2 * t + 3, 1});
+            comb.push_back({2 * t + 2, 1});
+            comb.push_back({2 * t + 2, 4});
+        }
+        comb.push_back({0, 4});
+        polygons.push_back({"aligned comb 5", comb});
+    }
+    polygons.push_back({"diagonal staircase comb",
+                        {{0, 0}, {12, 0}, {12, 12}, {11, 11}, {10, 9}, {9, 9},
+                         {7, 7}, {6, 5}, {5, 5}, {3, 3}, {2, 1}, {1, 1}, {0, 12}}});
+    polygons.push_back({"v3 on theta_n via RIGHT (R2)",
+                        {{0, 0}, {4, 0}, {4, 5}, {0, 5}, {2, 3}, {1, 2}, {0, 2}, {-2, 2}, {-2, 1}, {0, 1}}});
+    polygons.push_back({"v3 on theta_n via SCANA",
+                        {{0, 0}, {4, 0}, {0, 2}, {1, 3}, {0, 4}, {-2, 4}, {-2, 1}, {0, 1}}});
+    polygons.push_back({"forward-window SCANC->SCAND regression",
+                        {{2, 0}, {-1, -1}, {1, -2}, {-2, -1}, {1, 1}, {-1, 2}, {-2, 3}, {-1, 0},
+                         {-2, 0}, {-3, -1}, {-1, -3}, {1, -3}, {3, -1}, {2, 1}, {1, 0}}});
+    polygons.push_back({"SCAND inward radial exit regression",
+                        {{1, 2}, {3, 3}, {-1, 3}, {-1, 1}, {-2, -2}, {-1, -2}, {0, 0}, {0, -1},
+                         {1, -1}, {-1, -3}, {0, -3}, {2, -2}, {3, -1}, {2, -1}, {2, 2}}});
+    polygons.push_back({"RIGHT backward radial to S[0] regression",
+                        {{3, 4}, {-2, 1}, {-3, -3}, {-3, -1}, {-2, 2}, {-3, 2}, {-3, 0}, {-4, 0}, {-3, -4}, {4, 4}}});
+    polygons.push_back({"V3-eq L3 behind theta_n regression",
+                        {{-1, 0}, {-2, 1}, {-4, 1}, {-4, -3}, {0, -1}, {-1, -2}, {-2, -4}, {1, -3}, {2, -3}, {3, -4}, {0, 1}}});
+    auto same_chain = [](const VisibilityPolygon& x, const VisibilityPolygon& y) {
+        if (x.chain.size() != y.chain.size()) return false;
+        for (size_t k = 0; k < x.chain.size(); ++k)
+            if (!(x.chain[k].p == y.chain[k].p) || x.chain[k].vertex != y.chain[k].vertex ||
+                x.chain[k].edge != y.chain[k].edge || x.chain[k].hidden != y.chain[k].hidden)
+                return false;
+        return true;
+    };
     for (const auto& [name, ring] : polygons) {
         auto P = prs_test::polygon_or_null(ring);
         if (!P) continue;
@@ -78,17 +150,14 @@ int main() {
             }
             check(V.chain.front().vertex == P->next(z) && V.chain.back().vertex == P->prev(z),
                   name + ": chain runs from the successor to the predecessor");
+            scanned += V.edges_scanned;
+            size += n;
+            check(V.edges_scanned <= n, name + ": linear scan at viewpoint " + std::to_string(z));
+            // Issue #2: tie-safe Joe and Simpson (Auto) must match the independent O(n^2)
+            // general oracle identically on every viewpoint, whether V0 holds or not.
+            const auto G = visibility_from_vertex(*P, z, VisibilityMode::General);
+            check(same_chain(G, V), name + ": O(n) Joe and Simpson differs from general oracle at viewpoint " + std::to_string(z));
             if (v0) {
-                scanned += V.edges_scanned;
-                size += n;
-                check(V.edges_scanned <= n, name + ": linear scan");
-                // The general algorithm gives exactly Joe and Simpson's chain.
-                const auto G = visibility_from_vertex(*P, z, VisibilityMode::General);
-                bool same = G.chain.size() == V.chain.size();
-                for (size_t k = 0; same && k < V.chain.size(); ++k)
-                    same = G.chain[k].p == V.chain[k].p && G.chain[k].vertex == V.chain[k].vertex &&
-                           G.chain[k].edge == V.chain[k].edge && G.chain[k].hidden == V.chain[k].hidden;
-                check(same, name + ": general algorithm differs from Joe and Simpson at viewpoint " + std::to_string(z));
                 bool none_hidden = true;
                 for (const auto& s : V.chain) none_hidden = none_hidden && !s.hidden;
                 check(none_hidden, name + ": a hidden chain point under V0");
@@ -164,8 +233,45 @@ int main() {
             }
         }
     }
-    std::cout << "viewpoints " << viewpoints << " (" << degenerate << " where V0 fails, general algorithm; " << hidden
-              << " hidden chain points), Joe and Simpson's edges scanned " << scanned << " for total size " << size << "\n";
+    std::cout << "viewpoints " << viewpoints << " (" << degenerate << " where V0 fails; " << hidden
+              << " hidden chain points), O(n) edges scanned " << scanned << " for total size " << size << "\n";
+    // Issue #2 scaling check: a large non-V0 aligned comb (n = 804, hundreds of collinear
+    // vertices per sight line) runs in O(n) with edges_scanned <= n, and a medium comb
+    // (n = 164) is cross-checked against the O(n^2) general oracle on degenerate viewpoints.
+    {
+        auto make_comb = [](int teeth) {
+            std::vector<Point> ring;
+            ring.emplace_back(Rational(0), Rational(0));
+            ring.emplace_back(Rational(2 * teeth + 2), Rational(0));
+            ring.emplace_back(Rational(2 * teeth + 2), Rational(4));
+            for (int t = teeth - 1; t >= 0; --t) {
+                ring.emplace_back(Rational(2 * t + 3), Rational(4));
+                ring.emplace_back(Rational(2 * t + 3), Rational(1));
+                ring.emplace_back(Rational(2 * t + 2), Rational(1));
+                ring.emplace_back(Rational(2 * t + 2), Rational(4));
+            }
+            ring.emplace_back(Rational(0), Rational(4));
+            return SimplePolygon(ring);
+        };
+        SimplePolygon large = make_comb(200);
+        const int nl = large.size();
+        for (int z : {0, 1, 2, 3, 4, 5, nl / 2, nl - 2, nl - 1}) {
+            check(!visibility_general_position(large, z), "large comb: V0 fails at " + std::to_string(z));
+            const auto V = visibility_from_vertex(large, z);
+            check(V.edges_scanned <= nl, "large comb: linear scan at " + std::to_string(z));
+            check(V.chain.front().vertex == large.next(z) && V.chain.back().vertex == large.prev(z),
+                  "large comb: endpoints at " + std::to_string(z));
+        }
+        SimplePolygon med = make_comb(40);
+        const int nm = med.size();
+        for (int z : {0, 1, 4, nm / 2, nm - 1}) {
+            check(!visibility_general_position(med, z), "medium comb: V0 fails at " + std::to_string(z));
+            const auto V = visibility_from_vertex(med, z);
+            const auto G = visibility_from_vertex(med, z, VisibilityMode::General);
+            check(V.edges_scanned <= nm, "medium comb: linear scan at " + std::to_string(z));
+            check(same_chain(G, V), "medium comb: matches general oracle at " + std::to_string(z));
+        }
+    }
     // Issue #14: on strictly convex polygons Auto emits the boundary directly; it must equal
     // Joe and Simpson's chain (AssumeGeneralPosition: V0 holds there) and the general
     // algorithm's, in both windings, from a triangle to a large ring. Concave polygons are
