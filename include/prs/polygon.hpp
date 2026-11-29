@@ -38,6 +38,9 @@ class SimplePolygon {
     // Twice the area (positive).
     const Rational& twice_area() const { return area2_; }
     bool is_reflex(int i) const { return orient(vertex(prev(i)), vertex(i), vertex(next(i))) < 0; }
+    // No reflex vertex (straight vertices are rejected), from construction: then every pair of
+    // vertices sees each other along a chord, and no three vertices are collinear.
+    bool strictly_convex() const { return convex_; }
 
    private:
     void init(std::vector<Point> pts, bool check_simple) {
@@ -66,6 +69,8 @@ class SimplePolygon {
         }
         area2_ = s;
         v_ = std::move(pts);
+        convex_ = true;
+        for (int i = 0; i < size() && convex_; ++i) convex_ = !is_reflex(i);
         if (check_simple) require_simple();
     }
 
@@ -125,6 +130,7 @@ class SimplePolygon {
     std::vector<Point> v_;
     Rational area2_;
     bool reversed_ = false;
+    bool convex_ = false;
 };
 
 }  // namespace prs

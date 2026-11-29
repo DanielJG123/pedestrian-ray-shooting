@@ -559,9 +559,24 @@ inline VisibilityPolygon visibility_general(const SimplePolygon& P, int z) {
 }  // namespace detail
 
 // Visibility polygon from stored polygon vertex z: O(n) by Joe and Simpson where V0 holds,
-// O(n^2) by the general algorithm where it does not (VisibilityMode).
+// O(n^2) by the general algorithm where it does not (VisibilityMode). In Auto, a strictly
+// convex polygon takes a direct O(n) path; Auto's V0 check costs O(n log n) otherwise.
 inline VisibilityPolygon visibility_from_vertex(const SimplePolygon& P, int z, VisibilityMode mode = VisibilityMode::Auto) {
     if (z < 0 || z >= P.size()) throw std::out_of_range("prs: vertex index");
+    // A strictly convex polygon (issue #14): every other vertex is visible, so the chain is the
+    // boundary from z's successor to its predecessor, all vertices, none hidden. O(n), with no
+    // sort; the same chain as Joe and Simpson's (V0 holds there). edges_scanned stays 0.
+    if (mode == VisibilityMode::Auto && P.strictly_convex()) {
+        VisibilityPolygon out;
+        out.viewpoint = z;
+        for (int w = P.next(z); w != z; w = P.next(w)) {
+            VisibilityPoint s;
+            s.p = P.vertex(w);
+            s.vertex = w;
+            out.chain.push_back(s);
+        }
+        return out;
+    }
     if (mode == VisibilityMode::General || (mode == VisibilityMode::Auto && !visibility_general_position(P, z)))
         return detail::visibility_general(P, z);
     detail::JoeSimpson js(P, z);

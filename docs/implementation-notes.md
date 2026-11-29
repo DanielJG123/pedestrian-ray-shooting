@@ -124,13 +124,28 @@ ambiguous.
   - A side can have several supporting pairs (when the chains share a vertex). If the one
     found first is not admissible, every supporting pair on that side is tried, with no
     size cutoff, and the first admissible one is used (review, issue #3: a pair outside P
-    hid an admissible one).
+    hid an admissible one). The supporting pairs come from the convex hull of the two
+    chains' vertices (`detail::supporting_pairs`, issue #16): a supporting line through two
+    distinct points contains a hull edge unless all are collinear, so the pairs are the
+    cross-chain pairs on one hull edge, directed along it or against it by side. The
+    boundary is a monotone-chain hull that keeps collinear points. The pairs are generated
+    lazily in index order (`detail::for_each_supporting_pair`): each vertex's partners come
+    from a binary search on its edge's points by position, so pairs in the wrong direction
+    are never visited, and generation stops at the first admissible pair. The cost is
+    O(m log m) for m chain vertices plus O(q log q) for the q pairs tried, instead of the
+    exhaustive O(m^3); the pairs and their order are the same (tested against
+    `detail::supporting_pairs_exhaustive`, kept as the reference). On two 260-vertex chains
+    of a convex parabola: 0.004 s against 18 s.
   - The j-th ancestor with any admissible tangent (counted from the lowest) gives
     weight 2^−j to each of its tangent vertices on C. Each tangent also gives
     4^(i−j) to its vertex on the ancestor's chain.
   - A vertex weight is split evenly between its incident chain edges.
 - **Floating point:** weights are doubles. They only choose the tree shapes; any
   positive weights give a correct triangulation, verified by the certificate.
+- **Bootstrap mesh (issue #11):** the first uniformly weighted triangulation is only
+  used for the exact admissibility test. When no node is eligible for tangent queries —
+  `top_levels == 0` (all uniform) or `top_levels == 1` (only the root has bay weights) —
+  `RayShooter` skips it and builds one mesh directly.
 
 ## 6. Point location
 
@@ -231,7 +246,15 @@ in O(n^2), rather than extending Algorithm 1's case analysis:
    boundary of the visible region's closure, but not visible (the strict definition).
 
 `VisibilityMode` chooses per call: `Auto` checks V0 (O(n log n)), `AssumeGeneralPosition`
-runs Algorithm 1 without the check, and `General` runs the general algorithm.
+runs Algorithm 1 without the check, and `General` runs the general algorithm. On a
+strictly convex polygon (`SimplePolygon::strictly_convex()`, no reflex vertex, decided
+exactly at construction) `Auto` emits the chain directly: the boundary from z's successor
+to its predecessor, every vertex visible, none hidden, in O(n) with no sort (issue #14).
+It is the chain Algorithm 1 gives there, since no three vertices of a strictly convex
+polygon are collinear. Geodesics take the same shortcut: `GeodesicOracle::path` returns
+the chord for adjacent vertices (their edge) and for any pair on a strictly convex
+polygon, with no sleeve; `funnel_path` is the funnel for every pair (the tests'
+reference).
 
 **Tests** (`test_visibility`):
 - The corpus now includes histogram and lattice polygons and two floor plans: 4,357
