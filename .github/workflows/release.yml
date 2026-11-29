@@ -9,6 +9,8 @@ name: Release
 #   uploading (dry-run), for pre-release checks.
 
 on:
+  push:
+    branches: [ci/issue-31-cpack]
   release:
     types: [published]
   workflow_dispatch:
