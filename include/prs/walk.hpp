@@ -35,6 +35,10 @@ struct RayHit {
     // collinear with it and gave up (the caller retries from another start).
     int located_face = -1, located_vertex = -1;
     bool aligned = false;
+    // Exact side tests of face vertices against the ray (issue #13: a face entered through an
+    // edge reuses its two endpoints' signs, so it needs one). Last, so that positional
+    // initialization of the fields above is unchanged (review of #27).
+    long side_tests = 0;
 };
 
 template <class FT>
@@ -90,6 +94,10 @@ class MeshWalker {
         if (start == M_.point[b]) return run(st, Start{StartKind::AtVertex, b}, &target);
         return run(st, Start{StartKind::OnEdge, M_.fan[edge][0]}, &target);
     }
+
+    // Reference mode for the tests: evaluate all three vertices of every face, as before
+    // issue #13. Set before any query; queries never change it.
+    void set_reuse_sides(bool reuse) { reuse_sides_ = reuse; }
 
    private:
     enum class StartKind { AtVertex, InFace, OnEdge };
@@ -158,6 +166,13 @@ class MeshWalker {
     }
 
     RayHit<FT> run(const State& st, Start start, const Point* target = nullptr) const {
+        long tests = 0;
+        RayHit<FT> r = walk(st, start, target, tests);
+        r.side_tests = tests;
+        return r;
+    }
+
+    RayHit<FT> walk(const State& st, Start start, const Point* target, long& tests) const {
         auto found = [&](int f, int v) {
             RayHit<FT> r;
             r.located_face = f;
@@ -170,6 +185,9 @@ class MeshWalker {
         At at = At::Vertex;
         int vertex = -1, face = -1, entry_edge = -1, entry_vertex = -1;
         long visits = 0;
+        // The side signs of the endpoints of the edge just crossed (issue #13): the same ray and
+        // the same vertices, so the same exact signs. Unset (-1) after a vertex or a start.
+        int known_v[2] = {-1, -1}, known_s[2] = {0, 0};
         switch (start.kind) {
             case StartKind::AtVertex: at = At::Vertex; vertex = start.id; break;
             case StartKind::InFace: at = At::Face; face = start.id; break;
@@ -250,7 +268,12 @@ class MeshWalker {
             if (target && !M_.flat[face] && face_contains(face, *target)) return found(face, -1);
             const auto& F = M_.face[face];
             int sd[3];
-            for (int k = 0; k < 3; ++k) sd[k] = side(st, F[k]);
+            for (int k = 0; k < 3; ++k) {
+                if (reuse_sides_ && F[k] == known_v[0]) sd[k] = known_s[0];
+                else if (reuse_sides_ && F[k] == known_v[1]) sd[k] = known_s[1];
+                else sd[k] = side(st, F[k]), ++tests;
+            }
+            known_v[0] = known_v[1] = -1;
             int exit_edge = -1, exit_vertex = -1;
             if (!M_.flat[face]) {
                 for (int k = 0; k < 3; ++k) {
@@ -276,6 +299,9 @@ class MeshWalker {
             if (exit_edge < 0) throw std::logic_error("prs: walk found no exit from a face");
             const int tw = M_.twin[exit_edge];
             if (tw == Mesh::none) return escape_edge(st, exit_edge, visits);
+            const int ke = exit_edge % 3;  // the twin face shares the edge's endpoints
+            known_v[0] = F[ke], known_s[0] = sd[ke];
+            known_v[1] = F[(ke + 1) % 3], known_s[1] = sd[(ke + 1) % 3];
             face = tw / 3;
             entry_edge = tw;
         }
@@ -284,6 +310,7 @@ class MeshWalker {
 
     const Mesh& M_;
     std::vector<FT> px_, py_;
+    bool reuse_sides_ = true;
 };
 
 }  // namespace prs

@@ -185,6 +185,13 @@ Its rules are:
 - **Leaving at a vertex:** at a polygon vertex, a direction outside the closed interior
   angle ends the walk.
 
+A face entered through an edge shares that edge's two endpoints with the face before,
+and the ray is the same, so their side signs are carried over and only the third vertex
+is tested (issue #13): one exact side test per face crossed instead of three. A face
+entered from a vertex, or a start, tests all three. The state is local to the query.
+`RayHit::side_tests` counts the tests; `MeshWalker::set_reuse_sides(false)` is the
+reference walk for the tests, which must give identical hits.
+
 Only the final answer is a quotient. `MeshWalker<FT>` is templated on the number type,
 so the walk can run with exact algebraic numbers for the source and direction. The
 public class uses rationals.
