@@ -54,8 +54,8 @@ cmake --build build --target example_basic
 Expected output:
 
 ```
-interior ray: t = 1, foot = (3/2, 0), edge 0, 5 triangles crossed
-vertex ray: t = 4, foot = (0, 1), edge 5, 3 triangles crossed
+interior ray: t = 1, foot = (3/2, 0), edge 0, 5 walk steps
+vertex ray: t = 4, foot = (0, 1), edge 5, 3 walk steps
 segment (0.5, 0.5)-(3.5, 0.5): inside
 segment (0.5, 0.5)-(3.5, 2.5): not inside (crosses the notch)
 wrote ray_shooting_plot.txt for examples/plot_basic.py
@@ -67,7 +67,9 @@ ray grazes the reflex corner (1, 1) and leaves through the floor, input edge 0, 
 bottom strip past the reflex corner and stops on the left wall, edge 5, at (0, 1). The
 first segment stays in the room; the second leaves through the notch, the missing 3x2
 block at the top right, so `segment_inside` answers `false` for it (in either endpoint
-order). The triangle counts are the walk lengths.
+order). The last number on a ray line is `faces_visited`, the walk length in steps: faces
+entered plus mesh edges travelled along. The vertex ray follows a boundary edge, so its 3
+steps include an edge rather than three crossed triangles.
 
 The example also writes `ray_shooting_plot.txt` with the polygon, rays and segments as
 approximate coordinates, and `examples/plot_basic.py` (optional, needs matplotlib) draws
@@ -79,9 +81,10 @@ pip install matplotlib
 python examples/plot_basic.py   # saves ray_shooting.png
 ```
 
-The plot file holds approximations for display only; the printed results are exact. To
-link your own program against the library, use the installed CMake package in the next
-section (`find_package(pedestrian_ray_shooting 0.2 CONFIG REQUIRED)` and link `prs::prs`).
+The plot file holds approximations for display only; the printed results are exact. A
+failed export prints `example_basic: could not write ...` and exits nonzero. To link your
+own program against the library, use the installed CMake package in the next section
+(`find_package(pedestrian_ray_shooting 0.2 CONFIG REQUIRED)` and link `prs::prs`).
 
 ### Use the installed CMake package
 

@@ -21,14 +21,14 @@ int main(int argc, char** argv) {
     const prs::Hit interior = room.shoot(p0, prs::Point(1, -2));
     std::cout << "interior ray: t = " << interior.t << ", foot = (" << interior.foot.x << ", "
               << interior.foot.y << "), " << (interior.kind == prs::Hit::Edge ? "edge " : "vertex ")
-              << interior.index << ", " << interior.faces_visited << " triangles crossed\n";
+              << interior.index << ", " << interior.faces_visited << " walk steps\n";
 
     // 2. A ray from input vertex 2, (4, 1), toward the reflex corner: it runs along the top
     // of the bottom strip, passes the reflex corner (1, 1), and stops on the left wall.
     const prs::Hit vertex = room.shoot_from_vertex(2, prs::Point(-1, 0));
     std::cout << "vertex ray: t = " << vertex.t << ", foot = (" << vertex.foot.x << ", "
               << vertex.foot.y << "), " << (vertex.kind == prs::Hit::Edge ? "edge " : "vertex ")
-              << vertex.index << ", " << vertex.faces_visited << " triangles crossed\n";
+              << vertex.index << ", " << vertex.faces_visited << " walk steps\n";
 
     // 3. Segments: the first stays in the room; the second leaves through the notch (the
     // missing 3x2 block at the top right) and is reported as not inside, in either order.
@@ -57,5 +57,11 @@ int main(int argc, char** argv) {
       << inside_end.y.get_d() << " " << (inside ? 1 : 0) << "\n";
     f << "segment " << a.x.get_d() << " " << a.y.get_d() << " " << notch_end.x.get_d() << " "
       << notch_end.y.get_d() << " " << (crossing ? 1 : 0) << "\n";
+    // A failed export fails the run: check the stream after writing and closing it.
+    f.close();
+    if (!f) {
+        std::cerr << "example_basic: could not write " << plot_path << "\n";
+        return 1;
+    }
     std::cout << "wrote " << plot_path << " for examples/plot_basic.py\n";
 }
