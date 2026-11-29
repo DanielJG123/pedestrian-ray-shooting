@@ -30,14 +30,15 @@ struct RayHit {
     FT t_num, t_den;
     // Faces entered and mesh edges travelled along, for complexity measurement.
     long faces_visited = 0;
-    // Exact side tests of face vertices against the ray (issue #13: a face entered through an
-    // edge reuses its two endpoints' signs, so it needs one).
-    long side_tests = 0;
     // Set only by MeshWalker::locate_from_edge: a proper face whose closure contains the
     // target, or the mesh vertex equal to it; `aligned` when the walk met a mesh edge
     // collinear with it and gave up (the caller retries from another start).
     int located_face = -1, located_vertex = -1;
     bool aligned = false;
+    // Exact side tests of face vertices against the ray (issue #13: a face entered through an
+    // edge reuses its two endpoints' signs, so it needs one). Last, so that positional
+    // initialization of the fields above is unchanged (review of #27).
+    long side_tests = 0;
 };
 
 template <class FT>

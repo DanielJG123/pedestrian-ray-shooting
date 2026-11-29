@@ -11,6 +11,14 @@ using namespace prs;
 using prs_test::check;
 
 int main() {
+    // Review of #27: RayHit's members keep their order, so positional aggregate initialization
+    // written for the earlier layout means the same fields (side_tests comes last).
+    {
+        using H = RayHit<Rational>;
+        const H hit{H::Edge, -1, 0, 1, 0, 7, -1, true};
+        check(hit.located_face == 7 && hit.located_vertex == -1 && hit.aligned && hit.side_tests == 0,
+              "RayHit: positional initialization of the earlier fields is unchanged");
+    }
     long walks = 0, side_tests = 0, reference_tests = 0;
     std::mt19937_64 g(7);
     std::uniform_real_distribution<double> U(-1, 1), H(0, 1);
