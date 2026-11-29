@@ -165,8 +165,18 @@ triangulation:
    O(log n).
 3. Start points are taken at generic fractions of the trapezoid's x-extent, so the walk
    does not run along a mesh edge.
-4. If every start is aligned, or the trapezoid has zero width, an exact scan of the
-   faces is used. This is O(n), but only in that degenerate case.
+4. If every start is aligned, or the trapezoid has zero width (a point on the vertical
+   line through a mesh vertex), the fallback finds the first proper face, in index order,
+   whose closure contains the point. It searches a bounding-box tree over the proper
+   faces, with exact rational boxes, built on the first fallback into a temporary and
+   published only when complete (a mutex and an atomic pointer), so concurrent queries share
+   a finished tree (issue #15). A build that throws `std::bad_alloc` publishes nothing: that
+   query uses the exact scan and a later one retries (review of #28; `std::call_once` kept
+   partial state, and on MinGW a retry after a throwing `call_once` hangs). It returns the face an
+   exact scan would: the smallest index among the faces, whose boxes contain the point,
+   that contain it. A degenerate point can still meet O(n) boxes, but typically meets a
+   few. `Options::index_fallback = false` restores the scan (the tests' reference), and
+   `RayShooter::locate_stats()` counts fallbacks and the faces they test.
 
 ## 7. The walk
 
