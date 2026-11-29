@@ -1,0 +1,72 @@
+name: Release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies (Ubuntu)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libgmp-dev ninja-build
+      - name: Install dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: brew install gmp ninja
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$(brew --prefix 2>/dev/null || echo /usr)"
+      - name: Build
+        run: cmake --build build
+      - name: Test
+        run: ctest --test-dir build --output-on-failure -j 4
+      - name: Create CPack archive
+        run: |
+          cd build
+          cpack -G TGZ -B "$PWD/cpack-out"
+          ls cpack-out
+      - name: Extract archive and build consumer against it
+        run: |
+          archive=$(ls build/cpack-out/*.tar.gz | head -n 1)
+          mkdir -p "$RUNNER_TEMP/prs-extracted"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/prs-extracted" --strip-components=1
+          cmake -S tests/package_consumer -B build/package-consumer -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/prs-extracted;$(brew --prefix 2>/dev/null || echo /usr)"
+          cmake --build build/package-consumer
+          ctest --test-dir build/package-consumer --output-on-failure
+      - name: Name artifact per platform
+        run: |
+          archive=$(ls build/cpack-out/*.tar.gz | head -n 1)
+          base=$(basename "$archive" .tar.gz)
+          mkdir -p dist
+          cp "$archive" "dist/${base}-${{ runner.os }}-${{ runner.arch }}.tar.gz"
+          (cd dist && shasum -a 256 *.tar.gz > "${base}-${{ runner.os }}-${{ runner.arch }}.tar.gz.sha256")
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ runner.os }}
+          path: dist/*
+
+  upload:
+    # Runs only after every platform has been built and verified.
+    needs: package
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Upload to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" dist/* --clobber --repo "${{ github.repository }}"
