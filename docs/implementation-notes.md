@@ -124,7 +124,18 @@ ambiguous.
   - A side can have several supporting pairs (when the chains share a vertex). If the one
     found first is not admissible, every supporting pair on that side is tried, with no
     size cutoff, and the first admissible one is used (review, issue #3: a pair outside P
-    hid an admissible one).
+    hid an admissible one). The supporting pairs come from the convex hull of the two
+    chains' vertices (`detail::supporting_pairs`, issue #16): a supporting line through two
+    distinct points contains a hull edge unless all are collinear, so the pairs are the
+    cross-chain pairs on one hull edge, directed along it or against it by side. The
+    boundary is a monotone-chain hull that keeps collinear points. The pairs are generated
+    lazily in index order (`detail::for_each_supporting_pair`): each vertex's partners come
+    from a binary search on its edge's points by position, so pairs in the wrong direction
+    are never visited, and generation stops at the first admissible pair. The cost is
+    O(m log m) for m chain vertices plus O(q log q) for the q pairs tried, instead of the
+    exhaustive O(m^3); the pairs and their order are the same (tested against
+    `detail::supporting_pairs_exhaustive`, kept as the reference). On two 260-vertex chains
+    of a convex parabola: 0.004 s against 18 s.
   - The j-th ancestor with any admissible tangent (counted from the lowest) gives
     weight 2^−j to each of its tangent vertices on C. Each tangent also gives
     4^(i−j) to its vertex on the ancestor's chain.
@@ -154,8 +165,18 @@ triangulation:
    O(log n).
 3. Start points are taken at generic fractions of the trapezoid's x-extent, so the walk
    does not run along a mesh edge.
-4. If every start is aligned, or the trapezoid has zero width, an exact scan of the
-   faces is used. This is O(n), but only in that degenerate case.
+4. If every start is aligned, or the trapezoid has zero width (a point on the vertical
+   line through a mesh vertex), the fallback finds the first proper face, in index order,
+   whose closure contains the point. It searches a bounding-box tree over the proper
+   faces, with exact rational boxes, built on the first fallback into a temporary and
+   published only when complete (a mutex and an atomic pointer), so concurrent queries share
+   a finished tree (issue #15). A build that throws `std::bad_alloc` publishes nothing: that
+   query uses the exact scan and a later one retries (review of #28; `std::call_once` kept
+   partial state, and on MinGW a retry after a throwing `call_once` hangs). It returns the face an
+   exact scan would: the smallest index among the faces, whose boxes contain the point,
+   that contain it. A degenerate point can still meet O(n) boxes, but typically meets a
+   few. `Options::index_fallback = false` restores the scan (the tests' reference), and
+   `RayShooter::locate_stats()` counts fallbacks and the faces they test.
 
 ## 7. The walk
 
@@ -173,6 +194,13 @@ Its rules are:
 - **Along an edge:** a direction exactly along a fan edge moves along that edge.
 - **Leaving at a vertex:** at a polygon vertex, a direction outside the closed interior
   angle ends the walk.
+
+A face entered through an edge shares that edge's two endpoints with the face before,
+and the ray is the same, so their side signs are carried over and only the third vertex
+is tested (issue #13): one exact side test per face crossed instead of three. A face
+entered from a vertex, or a start, tests all three. The state is local to the query.
+`RayHit::side_tests` counts the tests; `MeshWalker::set_reuse_sides(false)` is the
+reference walk for the tests, which must give identical hits.
 
 Only the final answer is a quotient. `MeshWalker<FT>` is templated on the number type,
 so the walk can run with exact algebraic numbers for the source and direction. The
@@ -228,7 +256,15 @@ in O(n^2), rather than extending Algorithm 1's case analysis:
    boundary of the visible region's closure, but not visible (the strict definition).
 
 `VisibilityMode` chooses per call: `Auto` checks V0 (O(n log n)), `AssumeGeneralPosition`
-runs Algorithm 1 without the check, and `General` runs the general algorithm.
+runs Algorithm 1 without the check, and `General` runs the general algorithm. On a
+strictly convex polygon (`SimplePolygon::strictly_convex()`, no reflex vertex, decided
+exactly at construction) `Auto` emits the chain directly: the boundary from z's successor
+to its predecessor, every vertex visible, none hidden, in O(n) with no sort (issue #14).
+It is the chain Algorithm 1 gives there, since no three vertices of a strictly convex
+polygon are collinear. Geodesics take the same shortcut: `GeodesicOracle::path` returns
+the chord for adjacent vertices (their edge) and for any pair on a strictly convex
+polygon, with no sleeve; `funnel_path` is the funnel for every pair (the tests'
+reference).
 
 **Tests** (`test_visibility`):
 - The corpus now includes histogram and lattice polygons and two floor plans: 4,357
