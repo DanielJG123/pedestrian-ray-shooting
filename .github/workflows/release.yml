@@ -1,15 +1,117 @@
 name: Release
 
+# Release pipeline for pedestrian-ray-shooting (issue #31).
+# - On a published release: validates the tag against the project version,
+#   builds the canonical pedestrian-ray-shooting-<version>.tar.gz archive,
+#   verifies that same archive with the relocated package consumer on Ubuntu
+#   and macOS, and only then attaches it to the release.
+# - On workflow_dispatch: runs the same build and verification without
+#   uploading (dry-run), for pre-release checks.
+
 on:
   release:
     types: [published]
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   package:
+    name: Build and check canonical archive (Ubuntu)
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.validate.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate tag against project version
+        id: validate
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          version=$(python3 - <<'PY'
+          import pathlib
+          import re
+          text = pathlib.Path("CMakeLists.txt").read_text(encoding="utf-8")
+          m = re.search(r"project\(\s*pedestrian_ray_shooting\s+VERSION\s+(\d+\.\d+\.\d+)", text)
+          if not m:
+              raise SystemExit("error: could not parse pedestrian_ray_shooting VERSION from CMakeLists.txt")
+          print(m.group(1))
+          PY
+          )
+          if [ "$GITHUB_EVENT_NAME" = "release" ]; then
+              if [ -z "$TAG" ] || [ "$TAG" != "v$version" ]; then
+                  echo "error: release tag '$TAG' does not match the project version v$version" >&2
+                  exit 1
+              fi
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Install dependencies
+        run: sudo apt-get update && sudo apt-get install -y libgmp-dev ninja-build
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$(brew --prefix 2>/dev/null || echo /usr)"
+      - name: Build
+        run: cmake --build build
+      - name: Test
+        run: ctest --test-dir build --output-on-failure --no-tests=error -j 4
+        env:
+          PRS_TEST_SCALE: '1'
+      - name: Create CPack archive
+        run: |
+          cpack --config build/CPackConfig.cmake -B "$RUNNER_TEMP/cpack-out"
+          ls -la "$RUNNER_TEMP/cpack-out"
+      - name: Validate archive name and layout
+        env:
+          VERSION: ${{ steps.validate.outputs.version }}
+        run: |
+          archive="$RUNNER_TEMP/cpack-out/pedestrian-ray-shooting-$VERSION.tar.gz"
+          if [ ! -f "$archive" ]; then
+              echo "error: expected pedestrian-ray-shooting-$VERSION.tar.gz, found:" >&2
+              ls "$RUNNER_TEMP/cpack-out" >&2
+              exit 1
+          fi
+          listing=$(tar -tzf "$archive")
+          for required in \
+              "include/prs/" \
+              "lib/cmake/pedestrian_ray_shooting/pedestrian_ray_shootingConfig.cmake" \
+              "lib/cmake/pedestrian_ray_shooting/pedestrian_ray_shootingConfigVersion.cmake" \
+              "lib/cmake/pedestrian_ray_shooting/PRSFindGMP.cmake" \
+              "share/doc/pedestrian_ray_shooting/LICENSE"
+          do
+              if ! echo "$listing" | grep -Fq -- "$required"; then
+                  echo "error: archive is missing '$required'" >&2
+                  exit 1
+              fi
+          done
+          echo "archive name and layout verified"
+      - name: Extract archive and verify consumer (this runner)
+        env:
+          VERSION: ${{ steps.validate.outputs.version }}
+        run: |
+          archive="$RUNNER_TEMP/cpack-out/pedestrian-ray-shooting-$VERSION.tar.gz"
+          mkdir -p "$RUNNER_TEMP/prs-extracted"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/prs-extracted" --strip-components=1
+          cmake -S tests/package_consumer -B build/package-consumer -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/prs-extracted;/usr"
+          cmake --build build/package-consumer
+          ctest --test-dir build/package-consumer --output-on-failure --no-tests=error
+      - name: Compute checksums
+        run: |
+          cd "$RUNNER_TEMP/cpack-out"
+          sha256sum *.tar.gz > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cpp-package
+          path: |
+            ${{ runner.temp }}/cpack-out/*.tar.gz
+            ${{ runner.temp }}/cpack-out/SHA256SUMS.txt
+          if-no-files-found: error
+
+  verify-package:
+    name: Verify archive consumer (${{ matrix.os }})
+    needs: package
     strategy:
       fail-fast: false
       matrix:
@@ -17,56 +119,54 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: cpp-package
+          path: ${{ runner.temp }}/archive
       - name: Install dependencies (Ubuntu)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libgmp-dev ninja-build
       - name: Install dependencies (macOS)
         if: runner.os == 'macOS'
         run: brew install gmp ninja
-      - name: Configure
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$(brew --prefix 2>/dev/null || echo /usr)"
-      - name: Build
-        run: cmake --build build
-      - name: Test
-        run: ctest --test-dir build --output-on-failure -j 4
-      - name: Create CPack archive
+      - name: Extract archive and build consumer
         run: |
-          cd build
-          cpack -G TGZ -B "$PWD/cpack-out"
-          ls cpack-out
-      - name: Extract archive and build consumer against it
-        run: |
-          archive=$(ls build/cpack-out/*.tar.gz | head -n 1)
+          archive=$(ls "$RUNNER_TEMP/archive"/*.tar.gz | head -n 1)
           mkdir -p "$RUNNER_TEMP/prs-extracted"
           tar -xzf "$archive" -C "$RUNNER_TEMP/prs-extracted" --strip-components=1
           cmake -S tests/package_consumer -B build/package-consumer -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/prs-extracted;$(brew --prefix 2>/dev/null || echo /usr)"
           cmake --build build/package-consumer
-          ctest --test-dir build/package-consumer --output-on-failure
-      - name: Name artifact per platform
-        run: |
-          archive=$(ls build/cpack-out/*.tar.gz | head -n 1)
-          base=$(basename "$archive" .tar.gz)
-          mkdir -p dist
-          cp "$archive" "dist/${base}-${{ runner.os }}-${{ runner.arch }}.tar.gz"
-          (cd dist && shasum -a 256 *.tar.gz > "${base}-${{ runner.os }}-${{ runner.arch }}.tar.gz.sha256")
-      - uses: actions/upload-artifact@v4
-        with:
-          name: package-${{ runner.os }}
-          path: dist/*
+          ctest --test-dir build/package-consumer --output-on-failure --no-tests=error
 
   upload:
-    # Runs only after every platform has been built and verified.
-    needs: package
+    name: Attach verified assets to release
+    needs: [package, verify-package]
     if: github.event_name == 'release'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
-      - name: Upload to release
+      - name: Refuse to replace existing assets
         env:
+          TAG: ${{ github.event.release.tag_name }}
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ github.event.release.tag_name }}" dist/* --clobber --repo "${{ github.repository }}"
+        run: |
+          existing=$(gh release view "$TAG" --json assets --jq '.assets[].name' --repo "$GITHUB_REPOSITORY" || true)
+          for file in dist/*; do
+              name=$(basename "$file")
+              if echo "$existing" | grep -Fxq "$name"; then
+                  echo "error: asset '$name' already exists on $TAG; remove it from the release before retrying (existing assets are never overwritten)" >&2
+                  exit 1
+              fi
+          done
+      - name: Upload verified assets
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY"
