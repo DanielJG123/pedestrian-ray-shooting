@@ -59,7 +59,7 @@ In your project's `CMakeLists.txt`:
 cmake_minimum_required(VERSION 3.18)
 project(my_app LANGUAGES CXX)
 
-find_package(pedestrian_ray_shooting 0.1 CONFIG REQUIRED)
+find_package(pedestrian_ray_shooting 0.2 CONFIG REQUIRED)
 
 add_executable(my_app main.cpp)
 target_link_libraries(my_app PRIVATE prs::prs)
