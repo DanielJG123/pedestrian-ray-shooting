@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.18)
-project(pedestrian_ray_shooting VERSION 0.2.0 LANGUAGES CXX)
+project(pedestrian_ray_shooting VERSION 0.2.1 LANGUAGES CXX)
 
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
