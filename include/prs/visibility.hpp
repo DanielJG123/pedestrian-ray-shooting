@@ -1,32 +1,31 @@
 // Visibility polygon of a simple polygon from one of its vertices, in O(n) time:
 // Algorithm 1 of B. Joe and R. B. Simpson, "Corrections to Lee's visibility polygon
 // algorithm", BIT 27:458-473, 1987 (full version: "Algorithms and correctness proofs
-// for visibility polygon computations", University of Waterloo report CS-87-03).
+// for visibility polygon computations", University of Waterloo report CS-87-03),
+// extended to handle equal polar angles around the viewpoint (collinear vertices,
+// dropping assumption V0) in the same O(n) pass.
 //
 // The viewpoint z is a polygon vertex (their Section 5, "boundary viewpoint"): the
 // vertices are relabelled v_0 = successor of z, ..., v_n = predecessor of z, polar
 // angles are measured counterclockwise from z->v_0, and theta(v_n), the interior angle
 // at z, plays the role of 2*pi. The procedures VISPOL, LEFT, RIGHT, SCANA, SCANB, SCANC
-// and SCAND follow the report's pseudocode case by case (labels in comments). Angular
-// displacements are kept exactly as (number of turns, direction).
+// and SCAND follow the report's pseudocode case by case (labels in comments), with exact
+// tie rules when vertices or edges fall on a sight line from z. Angular displacements are
+// kept stack-aligned as (number of turns, direction).
 //
 // Visibility is the paper's: v is visible from z if the open segment (z v) lies in the
 // open interior of P. The result is the visibility polygon z, s_0, ..., s_t, whose
 // points are polygon vertices or points on polygon edges.
 //
-// The report's algorithm assumes V0: no two vertices other than z have the same polar angle
-// around z (on one ray from z; two vertices on opposite sides of z, collinear with it, do not
-// violate it). `visibility_general_position`
-// checks it in O(n log n). Where V0 fails, a separate exact algorithm is used instead
-// (`detail::visibility_general`, O(n^2)): a sweep over the directions from z to the vertices,
-// with one first-hit query per angular gap. `VisibilityMode` chooses: by default the check
-// decides per viewpoint.
-//
 // Without V0, several vertices can lie on one ray from z. Visibility stays strict: a vertex
 // behind a nearer boundary point on its ray is not visible. The chain is the boundary of the
 // closure of the visible region: a ray from z that grazes a vertex continues along the ray to
 // the next boundary point, and the vertices met on that stretch are chain points marked
-// `hidden` (on the region's boundary, but not visible). Under V0 no chain point is hidden.
+// `hidden` (on the region's boundary, but not visible), identified in a final O(n) pass over
+// maximal same-ray runs of the chain. Under V0 no chain point is hidden.
+//
+// `detail::visibility_general` (O(n^2), angular sweep with one first-hit query per gap) is
+// retained as an independent exact oracle selectable via `VisibilityMode::General`.
 #pragma once
 
 #include "polygon.hpp"
@@ -51,11 +50,11 @@ struct VisibilityPoint {
     bool hidden = false;
 };
 
-// How visibility_from_vertex treats assumption V0.
+// How visibility_from_vertex chooses an algorithm.
 enum class VisibilityMode {
-    Auto,                   // check V0 at z: Joe and Simpson if it holds, the general algorithm if not
-    AssumeGeneralPosition,  // Joe and Simpson without the check; unchecked: the caller guarantees V0
-    General,                // the general algorithm always (any simple polygon, O(n^2))
+    Auto,                   // O(n): direct chain on strictly convex polygons, tie-safe Joe and Simpson otherwise
+    AssumeGeneralPosition,  // O(n): tie-safe Joe and Simpson directly (skips the strictly-convex shortcut)
+    General,                // O(n^2): independent angular-sweep oracle (any simple polygon)
 };
 
 struct VisibilityPolygon {
@@ -98,40 +97,44 @@ class JoeSimpson {
     }
 
     VisibilityPolygon run() {
-        // Stack S = s_0 ... s_t, with angular displacements.
+        // Stack S = s_0 ... s_t, with stack-aligned angular displacements.
         enum Proc { LEFT, RIGHT, SCANA, SCANB, SCANC, SCAND, FINISH };
         Proc proc;
         int i;
         Item w;
         S_.clear();
-        // (V1), (V2)
+        const Alpha a0{0, ref_};
+        const Alpha a1 = next_alpha(a0, v(0).p, v(1).p);
+        // (V1), (V2): z, v_0, v_1 are consecutive so turn(z, v_0, v_1) != 0.
         if (turn(Z_, v(0).p, v(1).p) > 0) {
-            push(v(0));
-            push(v(1));
+            push(v(0), a0);
+            push(v(1), a1);
             proc = LEFT;
             i = 1;
             w = S_.back();
         } else {
-            push(v(0));
+            push(v(0), a0);
             proc = SCANA;
             i = 1;
-            w = item(v(1));
+            w = item(v(1), a1);
         }
-        const long limit = 8L * (n_ + 2) + 16;
+        const long limit = 16L * (n_ + 2) + 32;
         long steps = 0;
         while (proc != FINISH) {
-            // (V3): whenever the state is LEFT (also right after V1/V2), if (s_{t-1} s_t) crosses the
-            // ray z v_n, shorten s_t onto it and scan for v_n. Checking only after a step missed an
-            // initial edge v_0 v_1 that already crosses that ray (interior angle at z smaller than
-            // the angle of v_1).
+            // (V3): whenever the state is LEFT (also right after V1/V2), if the top stack
+            // edge stepped past the ray z v_n, clamp or pop onto theta_n_ and scan for v_n.
             if (proc == LEFT && S_.size() >= 2) {
                 const Item& a = S_[S_.size() - 2];
                 const Item& b = S_.back();
-                if (less(a.alpha, theta_n_) && less(theta_n_, b.alpha)) {
-                    const Point x = line_intersection(a.p, b.p, Z_, v(n_).p);
-                    Item r = on_segment_item(a, b, x);
-                    r.alpha = theta_n_;
-                    S_.back() = r;
+                if (less(theta_n_, b.alpha)) {
+                    w = b;
+                    if (less(a.alpha, theta_n_)) {
+                        const Point x = line_intersection(a.p, b.p, Z_, v(n_).p);
+                        S_.back() = on_segment_item(a, b, x, theta_n_);
+                    } else {
+                        // a already lies on theta_n_: keep a as s_t and scan from b.
+                        S_.pop_back();
+                    }
                     proc = SCANB;
                 }
             }
@@ -139,20 +142,44 @@ class JoeSimpson {
             if (++steps > limit) fail("does not terminate");
             const int t = static_cast<int>(S_.size()) - 1;
             switch (proc) {
-                case LEFT: {  // (L0): z v_{i-1} v_i left turn, s_t = w = v_i, s_{t-1} in [v_{i-1} v_i)
+                case LEFT: {  // (L0): s_t = w = v_i
                     if (i == n_) {  // (L1)
                         proc = FINISH;
-                    } else if (turn(Z_, v(i).p, v(i + 1).p) > 0) {  // (L2)
-                        push(v(i + 1));
+                        break;
+                    }
+                    const Alpha ai = S_[t].alpha;
+                    const Alpha aip1 = next_alpha(ai, v(i).p, v(i + 1).p);
+                    const int tv = turn(Z_, v(i).p, v(i + 1).p);
+                    // (V3-eq): s_t = v_i lies on ray theta_n_ (strictly beyond v_n).
+                    if (equal(ai, theta_n_)) {
+                        if (tv == 0 && backward(Z_, v(i).p, v(i + 1).p)) {
+                            push(v(i + 1), aip1);
+                            ++i;
+                            w = S_.back();
+                            proc = LEFT;
+                        } else if (tv < 0 && turn(S_[t - 1].p, v(i).p, v(i + 1).p) > 0) {
+                            w = item(v(i), ai);
+                            ++i;
+                            proc = RIGHT;
+                        } else {
+                            // Enters alpha > theta_n_, moves outward along theta_n_, or turns
+                            // behind s_t (L3): must return through (s_t, v_n].
+                            w = S_[t];
+                            proc = SCANB;
+                        }
+                        break;
+                    }
+                    if (tv > 0 || tv == 0) {  // (L2) and radial edge along ray ai
+                        push(v(i + 1), aip1);
                         ++i;
                         w = S_.back();
                         proc = LEFT;
                     } else if (turn(S_[t - 1].p, v(i).p, v(i + 1).p) < 0) {  // (L3)
                         ++i;
-                        w = item(v(i));
+                        w = item(v(i), aip1);
                         proc = SCANA;
                     } else {  // (L4)
-                        w = item(v(i));
+                        w = item(v(i), ai);
                         ++i;
                         proc = RIGHT;
                     }
@@ -161,126 +188,559 @@ class JoeSimpson {
                 case RIGHT: {  // (R0)
                     const Point& vi = v(i).p;
                     const Point& vim1 = v(i - 1).p;
+                    const Alpha ai = next_alpha(w.alpha, w.p, vi);
                     int j = t;
-                    bool ra = false;
-                    for (; j >= 1; --j) {
-                        const Point& sj = S_[j].p;
-                        const Point& sjm1 = S_[j - 1].p;
-                        if (turn(Z_, sj, vi) < 0 && turn(Z_, sjm1, vi) > 0) {  // (RA)
-                            ra = true;
+                    enum HitKind { NONE, RA_STRICT, RA_TIE, RB_CROSS };
+                    HitKind hk = NONE;
+                    int tie_lo = -1, tie_hi = -1;
+                    if (t == 0 && equal(ai, S_[0].alpha)) {
+                        tie_lo = tie_hi = 0;
+                        hk = RA_TIE;
+                    }
+                    for (; hk == NONE && j >= 1; --j) {
+                        const Item& sj = S_[j];
+                        const Item& sjm1 = S_[j - 1];
+                        const int cj = cmp_alpha(ai, sj.alpha);
+                        const int cjm1 = cmp_alpha(ai, sjm1.alpha);
+                        if (cj < 0 && cjm1 > 0) {  // (RA) strict angular bracket
+                            hk = RA_STRICT;
                             break;
                         }
-                        if (forward(Z_, sjm1, sj) && open_segments_cross(vim1, vi, sjm1, sj)) break;  // (RB)
+                        if (cjm1 == 0) {  // (RA) tie: v_i falls on the ray of S_[j-1] (maximal run [tie_lo..tie_hi])
+                            tie_hi = cj == 0 ? j : j - 1;
+                            tie_lo = tie_hi;
+                            while (tie_lo > 0 && equal(S_[tie_lo - 1].alpha, ai)) --tie_lo;
+                            hk = RA_TIE;
+                            break;
+                        }
+                        if (cj == 0 && j == t) {
+                            tie_hi = t;
+                            tie_lo = t;
+                            while (tie_lo > 0 && equal(S_[tie_lo - 1].alpha, ai)) --tie_lo;
+                            hk = RA_TIE;
+                            break;
+                        }
+                        // (RB): forward radial stack edge crossed strictly by (w.p, v_i).
+                        if (equal(sjm1.alpha, sj.alpha) && forward(Z_, sjm1.p, sj.p) &&
+                            less(ai, sj.alpha) && open_segments_cross(w.p, vi, sjm1.p, sj.p)) {
+                            hk = RB_CROSS;
+                            break;
+                        }
                     }
-                    if (j < 1) fail("RIGHT: no stack edge found");
-                    S_.resize(j + 1);  // delete s_t .. s_{j+1}
-                    if (ra) {
-                        // Replace s_j (shorten s_{j-1} s_j) by its intersection with the ray z v_i.
-                        S_[j] = on_segment_item(S_[j - 1], S_[j], line_intersection(S_[j - 1].p, S_[j].p, Z_, vi));
-                        if (i == n_) fail("RIGHT at the last vertex");
-                        const Point& vip1 = v(i + 1).p;
-                        if (turn(Z_, vi, vip1) < 0) {  // (R1)
-                            w = item(v(i));
+                    if (hk == NONE) fail("RIGHT: no stack edge found");
+
+                    if (hk == RB_CROSS) {  // (R4): u = intersection of (w, v_i) and (s_{j-1}, s_j); delete s_j..s_t
+                        const Point u = line_intersection(w.p, vi, S_[j - 1].p, S_[j].p);
+                        S_.resize(j);
+                        w = edge_item(u, i - 1, S_.back().alpha);
+                        proc = SCAND;
+                        break;
+                    }
+
+                    bool has_fwd_far = false;
+                    Item fwd_far;
+                    if (hk == RA_STRICT) {
+                        // Replace s_j by its intersection with ray z v_i.
+                        S_.resize(j + 1);
+                        S_[j] = on_segment_item(S_[j - 1], S_[j], line_intersection(S_[j - 1].p, S_[j].p, Z_, vi), ai);
+                    } else {  // RA_TIE on maximal same-ray run S_[tie_lo .. tie_hi]
+                        const bool is_fwd = tie_lo < tie_hi && forward(Z_, S_[tie_lo].p, S_[tie_hi].p);
+                        const bool is_bwd = tie_lo < tie_hi && backward(Z_, S_[tie_lo].p, S_[tie_hi].p);
+                        if (is_bwd) {
+                            // Keep full inward run S_[tie_lo..tie_hi]; v_i is closer than S_[tie_hi].
+                            S_.resize(tie_hi + 1);
+                        } else if (is_fwd) {
+                            if (dist_cmp(vi, S_[tie_lo].p) < 0) {
+                                // v_i hides the forward run beyond S_[tie_lo]; keep S_[tie_lo] as the ray anchor.
+                                S_.resize(tie_lo + 1);
+                            } else {
+                                // v_i lies inside the forward run: keep the prefix strictly closer than v_i,
+                                // and save the next farther item as the far endpoint if (R3)/SCANC follows.
+                                int keep = tie_lo;
+                                while (keep < tie_hi && dist_cmp(S_[keep + 1].p, vi) < 0) ++keep;
+                                if (keep < tie_hi) {
+                                    has_fwd_far = true;
+                                    fwd_far = S_[keep + 1];
+                                }
+                                S_.resize(keep + 1);
+                            }
+                        } else {
+                            S_.resize(tie_lo + 1);
+                        }
+                    }
+
+                    if (i == n_) {
+                        if (equal(ai, theta_n_)) {
+                            push(v(n_), theta_n_);
+                            proc = FINISH;
+                            break;
+                        }
+                        fail("RIGHT at the last vertex");
+                    }
+
+                    const bool vi_closer = dist_cmp(vi, S_.back().p) < 0;
+                    const Point& vip1 = v(i + 1).p;
+                    const int tv = turn(Z_, vi, vip1);
+
+                    if (vi_closer) {
+                        if (tv < 0) {  // (R1)
+                            w = item(v(i), ai);
                             ++i;
                             proc = RIGHT;
-                        } else if (turn(vim1, vi, vip1) < 0) {  // (R2)
-                            push(v(i));
-                            push(v(i + 1));
-                            ++i;
-                            w = S_.back();
-                            proc = LEFT;
-                        } else {  // (R3)
-                            w = item(v(i));
-                            ++i;
-                            proc = SCANC;
+                        } else if (tv > 0) {
+                            if (turn(vim1, vi, vip1) < 0) {  // (R2)
+                                push(v(i), ai);
+                                push(v(i + 1), next_alpha(ai, vi, vip1));
+                                ++i;
+                                w = S_.back();
+                                proc = LEFT;
+                            } else {  // (R3)
+                                w = item(v(i), ai);
+                                ++i;
+                                proc = SCANC;
+                            }
+                        } else {  // radial tie along ray ai
+                            if (backward(Z_, vi, vip1)) {
+                                push(v(i), ai);
+                                push(v(i + 1), ai);
+                                ++i;
+                                w = S_.back();
+                                proc = LEFT;
+                            } else {
+                                w = item(v(i), ai);
+                                ++i;
+                                proc = SCANC;
+                            }
                         }
-                    } else {  // (R4): u = intersection of v_{i-1} v_i and (s_{j-1} s_j); delete s_j
-                        const Point u = line_intersection(vim1, vi, S_[j - 1].p, S_[j].p);
-                        S_.pop_back();
-                        w = edge_item(u, i - 1);
-                        proc = SCAND;
+                    } else {
+                        // v_i is strictly farther than S_.back() on ray ai (inside forward window S_.back() -> fwd_far).
+                        if (tv < 0) {  // crosses outward window at v_i into alpha < ai: (R4)
+                            w = item(v(i), ai);
+                            ++i;
+                            proc = SCAND;
+                        } else if (tv > 0) {
+                            if (turn(vim1, vi, vip1) < 0) {  // (R2)
+                                push(v(i), ai);
+                                push(v(i + 1), next_alpha(ai, vi, vip1));
+                                ++i;
+                                w = S_.back();
+                                proc = LEFT;
+                            } else {  // (R3): return crosses (v_i, fwd_far)
+                                if (has_fwd_far) S_.push_back(fwd_far);
+                                w = item(v(i), ai);
+                                ++i;
+                                proc = SCANC;
+                            }
+                        } else {  // radial tie along ray ai
+                            if (backward(Z_, vi, vip1)) {
+                                if (has_fwd_far) S_.push_back(fwd_far);
+                                w = item(v(i), ai);
+                                ++i;
+                                proc = RIGHT;
+                            } else {
+                                if (has_fwd_far) S_.push_back(fwd_far);
+                                w = item(v(i), ai);
+                                ++i;
+                                proc = SCANC;
+                            }
+                        }
                     }
                     break;
                 }
-                case SCANA: {  // (A0): z v_{i-1} v_i right turn, s_t = v_{i-1}, w = v_i
-                    const Point st = S_[t].p;
+                case SCANA: {  // (A0): pocket in (ray_lo, ray_hi), ray_hi = s_t.alpha
+                    const Alpha ray_hi = S_.back().alpha;
+                    const Alpha ray_lo{ray_hi.turns - 1, ray_hi.dir};
                     int k = i;
-                    Point u;
-                    for (;; ++k) {
+                    Alpha ak = w.alpha;
+                    bool done = false;
+                    while (!done) {
                         if (k >= n_) fail("SCANA: no edge meets the ray");
                         ++scanned_;
-                        if (edge_meets_ray(k, Z_, st, u)) break;
-                    }
-                    const int tk = turn(Z_, v(k).p, v(k + 1).p);
-                    if (tk < 0 && backward(Z_, st, u)) {  // (A1)
-                        w = edge_item(u, k);
-                        i = k + 1;
-                        proc = RIGHT;
-                    } else if (tk < 0) {  // (A2)
-                        w = edge_item(u, k);
-                        i = k + 1;
-                        proc = SCAND;
-                    } else if (!backward(Z_, st, u)) {  // (A3)
-                        push(edge_item(u, k));
-                        push(v(k + 1));
-                        i = k + 1;
-                        w = S_.back();
-                        proc = LEFT;
-                    } else {
-                        fail("SCANA: case (A4)");
+                        const Alpha ak1 = next_alpha(ak, v(k).p, v(k + 1).p);
+                        const int chi = cmp_alpha(ak1, ray_hi);
+                        const int clo = cmp_alpha(ak1, ray_lo);
+                        if (chi > 0) {  // (A3): strict crossing of ray_hi into > ray_hi
+                            const Point u = line_intersection(v(k).p, v(k + 1).p, Z_, S_.back().p);
+                            pop_ray_beyond(ray_hi, u);
+                            push(edge_item(u, k, ray_hi));
+                            push(v(k + 1), ak1);
+                            i = k + 1;
+                            w = S_.back();
+                            proc = LEFT;
+                            done = true;
+                        } else if (clo < 0) {  // (A1)/(A2): strict crossing of ray_lo into < ray_lo
+                            const Point u = line_intersection(v(k).p, v(k + 1).p, Z_, S_.back().p);
+                            w = edge_item(u, k, ray_hi);  // re-anchor onto ray_hi for stack alignment
+                            i = k + 1;
+                            proc = dist_cmp(u, S_.back().p) < 0 ? RIGHT : SCAND;
+                            done = true;
+                        } else if (chi == 0) {  // vertex v(k+1) lands on ray_hi
+                            const int m = k + 1;
+                            if (m == n_) {
+                                pop_ray_beyond(ray_hi, v(n_).p);
+                                push(v(n_), ray_hi);
+                                proc = FINISH;
+                                done = true;
+                                break;
+                            }
+                            const Alpha am1 = next_alpha(ak1, v(m).p, v(m + 1).p);
+                            const int cnext = cmp_alpha(am1, ray_hi);
+                            if (cnext > 0) {
+                                pop_ray_beyond(ray_hi, v(m).p);
+                                push(v(m), ray_hi);
+                                push(v(m + 1), am1);
+                                i = m + 1;
+                                w = S_.back();
+                                proc = LEFT;
+                                done = true;
+                            } else if (cnext == 0) {
+                                if (forward(Z_, v(m).p, v(m + 1).p)) {
+                                    pop_ray_beyond(ray_hi, v(m).p);
+                                    push(v(m), ray_hi);
+                                    push(v(m + 1), ray_hi);
+                                    i = m + 1;
+                                    w = S_.back();
+                                    proc = LEFT;
+                                    done = true;
+                                } else {
+                                    // Backward radial edge along ray_hi: step to m2 = m+1.
+                                    ++scanned_;
+                                    const int m2 = m + 1;
+                                    if (m2 == n_) {
+                                        pop_ray_beyond(ray_hi, v(n_).p);
+                                        push(v(n_), ray_hi);
+                                        proc = FINISH;
+                                        done = true;
+                                        break;
+                                    }
+                                    const Alpha am2_next = next_alpha(ray_hi, v(m2).p, v(m2 + 1).p);
+                                    const int cnext2 = cmp_alpha(am2_next, ray_hi);
+                                    if (cnext2 > 0) {
+                                        pop_ray_beyond(ray_hi, v(m2).p);
+                                        push(v(m2), ray_hi);
+                                        push(v(m2 + 1), am2_next);
+                                        i = m2 + 1;
+                                        w = S_.back();
+                                        proc = LEFT;
+                                        done = true;
+                                    } else {
+                                        pop_ray_beyond(ray_hi, v(m2).p);
+                                        w = item(v(m2), ray_hi);
+                                        i = m2 + 1;
+                                        proc = SCAND;
+                                        done = true;
+                                    }
+                                }
+                            } else {  // cnext < 0: bounce back into pocket < ray_hi
+                                if (turn(v(m - 1).p, v(m).p, v(m + 1).p) < 0) {
+                                    // Reflex grazing vertex on ray_hi: visible/hidden chain point.
+                                    pop_ray_beyond(ray_hi, v(m).p);
+                                    push(v(m), ray_hi);
+                                    k = m;
+                                    ak = ak1;
+                                } else {
+                                    // Convex bounce blocking ray_hi from pocket side -> SCAND.
+                                    pop_ray_beyond(ray_hi, v(m).p);
+                                    w = item(v(m), ray_hi);
+                                    i = m + 1;
+                                    proc = SCAND;
+                                    done = true;
+                                }
+                            }
+                        } else if (clo == 0) {  // vertex v(k+1) lands on ray_lo
+                            const int m = k + 1;
+                            if (m == n_) fail("SCANA: reached v_n on ray_lo");
+                            const Alpha am1 = next_alpha(ak1, v(m).p, v(m + 1).p);
+                            const int cnext = cmp_alpha(am1, ray_lo);
+                            if (cnext < 0) {
+                                w = item(v(m), ray_hi);
+                                i = m + 1;
+                                proc = dist_cmp(v(m).p, S_.back().p) < 0 ? RIGHT : SCAND;
+                                done = true;
+                            } else if (cnext == 0) {
+                                if (backward(Z_, v(m).p, v(m + 1).p)) {
+                                    ++scanned_;
+                                    const int m2 = m + 1;
+                                    if (m2 == n_) fail("SCANA: reached v_n on ray_lo");
+                                    const Alpha am2_next = next_alpha(ray_lo, v(m2).p, v(m2 + 1).p);
+                                    const int cnext2 = cmp_alpha(am2_next, ray_lo);
+                                    if (cnext2 < 0) {
+                                        w = item(v(m2), ray_hi);
+                                        i = m2 + 1;
+                                        proc = dist_cmp(v(m2).p, S_.back().p) < 0 ? RIGHT : SCAND;
+                                        done = true;
+                                    } else {
+                                        k = m2;
+                                        ak = ray_lo;
+                                    }
+                                } else {
+                                    k = m;
+                                    ak = ak1;
+                                }
+                            } else {
+                                k = m;
+                                ak = ak1;
+                            }
+                        } else {
+                            ++k;
+                            ak = ak1;
+                        }
                     }
                     break;
                 }
-                case SCANB: {  // (B0): s_t on the ray z v_n
-                    const Point st = S_[t].p;
+                case SCANB: {  // (B0): s_t on ray theta_n_, target (s_t, v_n]
                     int k = i;
-                    Point u;
-                    for (;; ++k) {
+                    Alpha ak = w.alpha;
+                    bool done = false;
+                    while (!done) {
                         if (k >= n_) fail("SCANB: no edge meets (s_t, v_n]");
                         ++scanned_;
-                        if (edge_meets_segment(k, st, v(n_).p, true, u)) break;
-                    }
-                    if (u == v(n_).p && k + 1 == n_) {  // (B1)
-                        push(v(n_));
-                        proc = FINISH;
-                    } else {  // (B2)
-                        w = edge_item(u, k);
-                        i = k + 1;
-                        proc = RIGHT;
+                        const Point st = S_.back().p;
+                        const Point& vn = v(n_).p;
+                        const Alpha ak1 = next_alpha(ak, v(k).p, v(k + 1).p);
+                        const int c0 = cmp_alpha(ak, theta_n_);
+                        const int c1 = cmp_alpha(ak1, theta_n_);
+                        if (c0 != 0 && c1 != 0 && (c0 > 0) != (c1 > 0)) {
+                            const Point u = line_intersection(v(k).p, v(k + 1).p, Z_, vn);
+                            if (strictly_between(st, vn, u) && c1 < 0) {  // (B2)
+                                w = edge_item(u, k, theta_n_);
+                                i = k + 1;
+                                proc = RIGHT;
+                                done = true;
+                            } else {
+                                ++k;
+                                ak = ak1;
+                            }
+                        } else if (c1 == 0) {
+                            const int m = k + 1;
+                            if (m == n_) {  // (B1)
+                                push(v(n_), theta_n_);
+                                proc = FINISH;
+                                done = true;
+                            } else if (strictly_between(st, vn, v(m).p)) {
+                                const Alpha am1 = next_alpha(ak1, v(m).p, v(m + 1).p);
+                                const int cnext = cmp_alpha(am1, theta_n_);
+                                if (cnext < 0) {
+                                    w = item(v(m), theta_n_);
+                                    i = m + 1;
+                                    proc = RIGHT;
+                                    done = true;
+                                } else if (cnext == 0) {
+                                    if (backward(Z_, v(m).p, v(m + 1).p)) push(v(m), theta_n_);
+                                    k = m;
+                                    ak = ak1;
+                                } else {  // cnext > 0: bounce back into > theta_n_
+                                    if (turn(v(m - 1).p, v(m).p, v(m + 1).p) < 0) push(v(m), theta_n_);
+                                    k = m;
+                                    ak = ak1;
+                                }
+                            } else {
+                                ++k;
+                                ak = ak1;
+                            }
+                        } else {
+                            ++k;
+                            ak = ak1;
+                        }
                     }
                     break;
                 }
-                case SCANC:
-                case SCAND: {  // (C0)/(D0): first edge meeting (s_t, w)
-                    const Point st = S_[t].p;
+                case SCANC: {  // (C0): target (w, s_t) on ray aseg, crossing into < aseg
+                    const Alpha aseg = S_.back().alpha;
+                    const Point st = S_.back().p;
                     const Point wp = w.p;
                     int k = i;
-                    Point u;
-                    for (;; ++k) {
-                        if (k >= n_) fail("SCANC/SCAND: no edge meets (s_t, w)");
+                    Alpha ak = next_alpha(w.alpha, w.p, v(k).p);
+                    bool done = false;
+                    auto exit_scanc = [&](Item hit, int next_i) {
+                        w = std::move(hit);
+                        i = next_i;
+                        // If s_t is the far endpoint of a forward radial window (s_{t-1}, s_t)
+                        // and the crossing u falls beyond s_{t-1}, crossing into < aseg is (R4) -> SCAND.
+                        if (S_.size() >= 2 && equal(S_[S_.size() - 2].alpha, aseg) &&
+                            forward(Z_, S_[S_.size() - 2].p, st) && dist_cmp(S_[S_.size() - 2].p, w.p) < 0) {
+                            S_.pop_back();
+                            proc = SCAND;
+                        } else {
+                            proc = RIGHT;  // (C1)
+                        }
+                        done = true;
+                    };
+                    while (!done) {
+                        if (k >= n_) fail("SCANC: no edge meets (s_t, w)");
                         ++scanned_;
-                        if (edge_meets_segment(k, st, wp, false, u)) break;
+                        const Alpha ak1 = next_alpha(ak, v(k).p, v(k + 1).p);
+                        const int c0 = cmp_alpha(ak, aseg);
+                        const int c1 = cmp_alpha(ak1, aseg);
+                        if (c0 > 0 && c1 < 0) {
+                            const Point u = line_intersection(v(k).p, v(k + 1).p, Z_, st);
+                            if (strictly_between(st, wp, u)) {
+                                exit_scanc(edge_item(u, k, aseg), k + 1);
+                            } else {
+                                ++k;
+                                ak = ak1;
+                            }
+                        } else if (c0 == 0 && c1 < 0 && strictly_between(st, wp, v(k).p)) {
+                            exit_scanc(item(v(k), aseg), k + 1);
+                        } else if (c1 == 0) {
+                            const int m = k + 1;
+                            if (strictly_between(st, wp, v(m).p) && m < n_) {
+                                const Alpha am1 = next_alpha(ak1, v(m).p, v(m + 1).p);
+                                if (cmp_alpha(am1, aseg) < 0) {
+                                    exit_scanc(item(v(m), aseg), m + 1);
+                                } else {
+                                    ++k;
+                                    ak = ak1;
+                                }
+                            } else if (m == n_ && equal(aseg, theta_n_)) {
+                                pop_ray_beyond(theta_n_, v(n_).p);
+                                push(v(n_), theta_n_);
+                                proc = FINISH;
+                                done = true;
+                            } else {
+                                ++k;
+                                ak = ak1;
+                            }
+                        } else {
+                            ++k;
+                            ak = ak1;
+                        }
                     }
-                    if (proc == SCANC) {  // (C1)
-                        w = edge_item(u, k);
-                        i = k + 1;
-                        proc = RIGHT;
-                    } else {  // (D1)
-                        push(edge_item(u, k));
-                        push(v(k + 1));
-                        i = k + 1;
-                        w = S_.back();
-                        proc = LEFT;
+                    break;
+                }
+                case SCAND: {  // (D0): target (s_t, w) outward on ray aseg, crossing into > aseg
+                    const Alpha aseg = S_.back().alpha;
+                    int k = i;
+                    Alpha ak = next_alpha(w.alpha, w.p, v(k).p);
+                    bool done = false;
+                    while (!done) {
+                        if (k >= n_) fail("SCAND: no edge meets (s_t, w)");
+                        ++scanned_;
+                        const Point st = S_.back().p;
+                        const Point wp = w.p;
+                        const Alpha ak1 = next_alpha(ak, v(k).p, v(k + 1).p);
+                        const int c0 = cmp_alpha(ak, aseg);
+                        const int c1 = cmp_alpha(ak1, aseg);
+                        if (c0 < 0 && c1 > 0) {  // (D1)
+                            const Point u = line_intersection(v(k).p, v(k + 1).p, Z_, st);
+                            if (strictly_between(st, wp, u)) {
+                                push(edge_item(u, k, aseg));
+                                push(v(k + 1), ak1);
+                                i = k + 1;
+                                w = S_.back();
+                                proc = LEFT;
+                                done = true;
+                            } else {
+                                ++k;
+                                ak = ak1;
+                            }
+                        } else if (c1 == 0) {
+                            const int m = k + 1;
+                            if (m == n_ && equal(aseg, theta_n_)) {
+                                push(v(n_), theta_n_);
+                                proc = FINISH;
+                                done = true;
+                            } else if (m < n_ && strictly_between(st, wp, v(m).p)) {
+                                const Alpha am1 = next_alpha(ak1, v(m).p, v(m + 1).p);
+                                const int cnext = cmp_alpha(am1, aseg);
+                                if (cnext > 0) {
+                                    push(v(m), aseg);
+                                    push(v(m + 1), am1);
+                                    i = m + 1;
+                                    w = S_.back();
+                                    proc = LEFT;
+                                    done = true;
+                                } else if (cnext == 0) {
+                                    if (forward(Z_, v(m).p, v(m + 1).p)) {
+                                        push(v(m), aseg);
+                                        push(v(m + 1), aseg);
+                                        i = m + 1;
+                                        w = S_.back();
+                                        proc = LEFT;
+                                        done = true;
+                                    } else {
+                                        // Inward radial edge along (s_t, w): step to m2 = m+1.
+                                        ++scanned_;
+                                        const int m2 = m + 1;
+                                        if (m2 >= n_) {
+                                            if (equal(aseg, theta_n_)) {
+                                                push(v(n_), theta_n_);
+                                                proc = FINISH;
+                                                done = true;
+                                            } else {
+                                                fail("SCAND: reached v_n off theta_n");
+                                            }
+                                        } else {
+                                            const Alpha am2_next = next_alpha(aseg, v(m2).p, v(m2 + 1).p);
+                                            if (cmp_alpha(am2_next, aseg) > 0) {
+                                                push(v(m2), aseg);
+                                                push(v(m2 + 1), am2_next);
+                                                i = m2 + 1;
+                                                w = S_.back();
+                                                proc = LEFT;
+                                                done = true;
+                                            } else {
+                                                // Convex bounce back into < aseg: shorten window to v(m2).
+                                                w = item(v(m2), aseg);
+                                                k = m2;
+                                                ak = aseg;
+                                            }
+                                        }
+                                    }
+                                } else {  // cnext < 0: bounce back into < aseg
+                                    if (turn(v(m - 1).p, v(m).p, v(m + 1).p) < 0) {
+                                        push(v(m), aseg);  // reflex grazing vertex
+                                    } else {
+                                        w = item(v(m), aseg);  // convex bounce shortens window
+                                    }
+                                    k = m;
+                                    ak = ak1;
+                                }
+                            } else {
+                                ++k;
+                                ak = ak1;
+                            }
+                        } else {
+                            ++k;
+                            ak = ak1;
+                        }
                     }
                     break;
                 }
                 case FINISH: break;
             }
         }
+
         VisibilityPolygon out;
         out.viewpoint = z_;
         out.edges_scanned = scanned_;
-        for (const auto& s : S_) out.chain.push_back(VisibilityPoint{s.p, s.vertex, s.edge});
+        for (const auto& s : S_) {
+            if (!out.chain.empty() && out.chain.back().p == s.p) continue;
+            out.chain.push_back(VisibilityPoint{s.p, s.vertex, s.edge, false});
+        }
+        // Mark hidden vertices in O(n) from maximal runs along each ray from Z_.
+        // A chain point isolated on its ray is always visible; along a multi-point ray
+        // run (monotone in distance), only the nearest endpoint is visible and every other
+        // polygon vertex on the run (excluding z's two neighbours) is strictly behind it.
+        const int first = P_.next(z_), last = P_.prev(z_);
+        auto same_ray = [&](const Point& a, const Point& b) {
+            return orient(Z_, a, b) == 0 &&
+                   sgn(Rational((a.x - Z_.x) * (b.x - Z_.x) + (a.y - Z_.y) * (b.y - Z_.y))) > 0;
+        };
+        for (size_t lo = 0; lo < out.chain.size();) {
+            size_t hi = lo;
+            while (hi + 1 < out.chain.size() && same_ray(out.chain[lo].p, out.chain[hi + 1].p)) ++hi;
+            if (lo < hi) {
+                const bool outward = dist_cmp(out.chain[lo].p, out.chain[hi].p) < 0;
+                const size_t from = outward ? lo + 1 : lo;
+                const size_t to = outward ? hi : hi - 1;
+                for (size_t k = from; k <= to; ++k) {
+                    const int vtx = out.chain[k].vertex;
+                    if (vtx >= 0 && vtx != first && vtx != last) out.chain[k].hidden = true;
+                }
+            }
+            lo = hi + 1;
+        }
         return out;
     }
 
@@ -304,28 +764,39 @@ class JoeSimpson {
         const int s = (z_ + 1 + j) % P_.size();
         return VRef{P_.vertex(s), s};
     }
-    Item item(const VRef& r) const {
+    Item item(const VRef& r, const Alpha& a) const {
         Item it;
         it.p = r.p;
         it.vertex = r.stored;
+        it.alpha = a;
         return it;
     }
     // Point u on edge v_k v_{k+1} (relabelled index k).
-    Item edge_item(const Point& u, int k) const {
-        if (u == v(k).p) return item(v(k));
-        if (u == v(k + 1).p) return item(v(k + 1));
+    Item edge_item(const Point& u, int k, const Alpha& a) const {
+        if (u == v(k).p) return item(v(k), a);
+        if (u == v(k + 1).p) return item(v(k + 1), a);
         Item it;
         it.p = u;
         it.edge = v(k).stored;
+        it.alpha = a;
         return it;
     }
     // Point x on the segment between stack items a and b; it lies on the boundary edge
     // they share, if any.
-    Item on_segment_item(const Item& a, const Item& b, const Point& x) const {
-        if (x == a.p) return a;
-        if (x == b.p) return b;
+    Item on_segment_item(const Item& a, const Item& b, const Point& x, const Alpha& al) const {
+        if (x == a.p) {
+            Item r = a;
+            r.alpha = al;
+            return r;
+        }
+        if (x == b.p) {
+            Item r = b;
+            r.alpha = al;
+            return r;
+        }
         Item it;
         it.p = x;
+        it.alpha = al;
         const int n = P_.size();
         auto edge_of = [&](const Item& q, int other_vertex) {
             if (q.edge >= 0) return q.edge;
@@ -347,33 +818,45 @@ class JoeSimpson {
         if (c < 0) return 1;
         return sgn(Rational(ref_.x * d.x + ref_.y * d.y)) > 0 ? 0 : 1;
     }
-    // theta(a) < theta(b) for directions a, b.
-    bool theta_less(const Point& a, const Point& b) const {
+    int theta_cmp(const Point& a, const Point& b) const {
         const int ha = angle_half(a), hb = angle_half(b);
-        if (ha != hb) return ha < hb;
-        return sgn(Rational(a.x * b.y - a.y * b.x)) > 0;
+        if (ha != hb) return ha < hb ? -1 : 1;
+        const int c = sgn(Rational(a.x * b.y - a.y * b.x));
+        return c > 0 ? -1 : (c < 0 ? 1 : 0);
     }
-    bool less(const Alpha& a, const Alpha& b) const {
-        if (a.turns != b.turns) return a.turns < b.turns;
-        return theta_less(a.dir, b.dir);
+    int cmp_alpha(const Alpha& a, const Alpha& b) const {
+        if (a.turns != b.turns) return a.turns < b.turns ? -1 : 1;
+        return theta_cmp(a.dir, b.dir);
     }
-    // Angular displacement of q following p along the stack chain (formula (1.1)).
+    bool less(const Alpha& a, const Alpha& b) const { return cmp_alpha(a, b) < 0; }
+    bool equal(const Alpha& a, const Alpha& b) const { return cmp_alpha(a, b) == 0; }
+    // Angular displacement of q following p along the boundary (formula (1.1)).
     Alpha next_alpha(const Alpha& a, const Point& p, const Point& q) const {
         Alpha r;
         r.dir = direction(Z_, q);
         r.turns = a.turns;
         const int o = orient(Z_, p, q);
-        if (o > 0 && theta_less(r.dir, a.dir)) ++r.turns;
-        if (o < 0 && theta_less(a.dir, r.dir)) --r.turns;
+        if (o > 0 && theta_cmp(r.dir, a.dir) < 0) ++r.turns;
+        if (o < 0 && theta_cmp(a.dir, r.dir) < 0) --r.turns;
         return r;
     }
     void push(Item it) {
-        if (S_.empty()) it.alpha = Alpha{0, direction(Z_, it.p)};
-        else it.alpha = next_alpha(S_.back().alpha, S_.back().p, it.p);
+        if (!S_.empty() && S_.back().p == it.p) return;
         S_.push_back(std::move(it));
     }
-    void push(const VRef& r) { push(item(r)); }
+    void push(const VRef& r, const Alpha& a) { push(item(r, a)); }
+    // When re-entering ray `ray` at u from a pocket, pop any trailing forward-run items on
+    // `ray` strictly beyond u so distance along `ray` stays monotone.
+    void pop_ray_beyond(const Alpha& ray, const Point& u) {
+        while (S_.size() >= 2 && equal(S_.back().alpha, ray) && equal(S_[S_.size() - 2].alpha, ray) &&
+               dist_cmp(S_.back().p, u) > 0)
+            S_.pop_back();
+    }
 
+    // Sign of |a - Z|^2 - |b - Z|^2 for points a, b on the same ray from Z_.
+    int dist_cmp(const Point& a, const Point& b) const {
+        return sgn(Rational((a.x - b.x) * (a.x - Z_.x) + (a.y - b.y) * (a.y - Z_.y)));
+    }
     static int turn(const Point& a, const Point& b, const Point& c) { return orient(a, b, c); }
     // z, s, w collinear and w beyond s (forward move) / between z and s (backward move).
     static bool forward(const Point& z, const Point& s, const Point& w) {
@@ -384,38 +867,6 @@ class JoeSimpson {
     }
     static bool open_segments_cross(const Point& a, const Point& b, const Point& c, const Point& d) {
         return orient(a, b, c) * orient(a, b, d) < 0 && orient(c, d, a) * orient(c, d, b) < 0;
-    }
-    // Edge v_k v_{k+1} meets the ray from z through s at u in (v_k v_{k+1}], u != z.
-    bool edge_meets_ray(int k, const Point& z, const Point& s, Point& u) const {
-        const Point& a = v(k).p;
-        const Point& b = v(k + 1).p;
-        const int oa = orient(z, s, a), ob = orient(z, s, b);
-        if (oa == 0 && ob == 0) fail("edge collinear with the viewpoint");
-        if (ob != 0 && (oa == 0 || oa == ob)) return false;  // b strictly on one side, a on it or same side
-        const Point x = ob == 0 ? b : line_intersection(a, b, z, s);
-        const Rational along = (x.x - z.x) * (s.x - z.x) + (x.y - z.y) * (s.y - z.y);
-        if (sgn(along) <= 0) return false;
-        u = x;
-        return true;
-    }
-    // Edge v_k v_{k+1} meets the segment (p, q) (open; with `q_closed`, (p, q]) at u in
-    // (v_k v_{k+1}].
-    bool edge_meets_segment(int k, const Point& p, const Point& q, bool q_closed, Point& u) const {
-        const Point& a = v(k).p;
-        const Point& b = v(k + 1).p;
-        const int oa = orient(p, q, a), ob = orient(p, q, b);
-        if (oa == 0 && ob == 0) fail("edge collinear with a sight line");
-        if (ob != 0 && (oa == 0 || oa == ob)) return false;
-        const Point x = ob == 0 ? b : line_intersection(a, b, p, q);
-        if (x == p) return false;
-        if (x == q) {
-            if (!q_closed) return false;
-            u = x;
-            return true;
-        }
-        if (!strictly_between(p, q, x)) return false;
-        u = x;
-        return true;
     }
     [[noreturn]] void fail(const std::string& why) const {
         throw DegenerateInput("visibility from vertex " + std::to_string(z_) + ": " + why);
@@ -558,14 +1009,15 @@ inline VisibilityPolygon visibility_general(const SimplePolygon& P, int z) {
 
 }  // namespace detail
 
-// Visibility polygon from stored polygon vertex z: O(n) by Joe and Simpson where V0 holds,
-// O(n^2) by the general algorithm where it does not (VisibilityMode). In Auto, a strictly
-// convex polygon takes a direct O(n) path; Auto's V0 check costs O(n log n) otherwise.
+// Visibility polygon from stored polygon vertex z in O(n) time for any simple polygon
+// (issue #2): a direct O(n) boundary emit on strictly convex polygons (issue #14), and
+// tie-safe Joe and Simpson otherwise, without checking V0. `VisibilityMode::General` runs
+// the independent O(n^2) sweep oracle for testing and comparison.
 inline VisibilityPolygon visibility_from_vertex(const SimplePolygon& P, int z, VisibilityMode mode = VisibilityMode::Auto) {
     if (z < 0 || z >= P.size()) throw std::out_of_range("prs: vertex index");
     // A strictly convex polygon (issue #14): every other vertex is visible, so the chain is the
     // boundary from z's successor to its predecessor, all vertices, none hidden. O(n), with no
-    // sort; the same chain as Joe and Simpson's (V0 holds there). edges_scanned stays 0.
+    // stack work; the same chain as Joe and Simpson's (V0 holds there). edges_scanned stays 0.
     if (mode == VisibilityMode::Auto && P.strictly_convex()) {
         VisibilityPolygon out;
         out.viewpoint = z;
@@ -577,8 +1029,7 @@ inline VisibilityPolygon visibility_from_vertex(const SimplePolygon& P, int z, V
         }
         return out;
     }
-    if (mode == VisibilityMode::General || (mode == VisibilityMode::Auto && !visibility_general_position(P, z)))
-        return detail::visibility_general(P, z);
+    if (mode == VisibilityMode::General) return detail::visibility_general(P, z);
     detail::JoeSimpson js(P, z);
     return js.run();
 }

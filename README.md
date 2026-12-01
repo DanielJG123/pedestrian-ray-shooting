@@ -193,28 +193,26 @@ its coordinates).
 ### Visibility polygons
 
 `prs::visibility_from_vertex(polygon, z)` (header `prs/visibility.hpp`) computes the
-visibility polygon from a polygon vertex. It follows Algorithm 1 of Joe and Simpson
-(1987), the corrected form of Lee's algorithm, transcribed procedure by procedure from
-the authors' technical report; that pass is O(n). The default mode first checks its
-assumption V0 with a sort, O(n log n) (see Modes below).
+visibility polygon from a polygon vertex in exact O(n) time for any simple polygon. It
+follows Algorithm 1 of Joe and Simpson (1987), the corrected form of Lee's algorithm,
+extended to handle equal polar angles around the viewpoint (collinear vertices and radial
+edges) without an O(n log n) V0 pre-check or O(n^2) fallback.
 - **Output:** the boundary chain from the vertex's successor to its predecessor. Each
   point is labelled as a polygon vertex or a point on a polygon edge.
 - **Visibility:** v is visible when the open segment from the viewpoint to v lies in the
   open interior, as in the paper. The viewpoint's two neighbours are on the chain as its
   end points with `hidden = false`, although the open segments to them are edges: code
   that reads `vertex >= 0 && !hidden` as the strictly visible set must leave them out.
-- **Collinear vertices:** Joe and Simpson assume that no two other vertices have the same
-  polar angle around the viewpoint (V0). Two vertices on opposite sides of it (on one line,
-  at angles pi apart) do not violate V0. Where V0 fails, a separate exact algorithm (O(n^2)) is used: it
-  sweeps the directions from the viewpoint to the vertices, with one first-hit query per
-  angular gap. A vertex behind a nearer vertex on its sight line is not visible; the chain
-  then follows the sight line past the nearer vertex, and the vertices met on that stretch
-  are chain points marked `hidden`.
+- **Collinear vertices:** multiple vertices on the same sight line from the viewpoint
+  (violating Joe and Simpson's assumption V0) are handled directly in the O(n) pass. A
+  vertex behind a nearer vertex on its sight line is not visible; the chain follows the
+  sight line past the nearer vertex, and the vertices met on that stretch are chain points
+  marked `hidden` in a final O(n) pass over same-ray runs.
 - **Modes:** `visibility_from_vertex(polygon, z, mode)`. `VisibilityMode::Auto` (the default)
-  checks V0 at z with `visibility_general_position` (O(n log n)) and picks the algorithm;
-  `AssumeGeneralPosition` skips the check and runs Joe and Simpson (unchecked: for callers
-  that know V0 holds, for example after checking that no three vertices are collinear);
-  `General` always runs the general algorithm.
+  emits the boundary directly in O(n) on strictly convex polygons and runs tie-safe Joe and
+  Simpson in O(n) otherwise; `AssumeGeneralPosition` runs tie-safe Joe and Simpson directly
+  in O(n); `General` runs the independent O(n^2) angular-sweep oracle. `visibility_general_position`
+  remains available to test V0 explicitly.
 
 ### Semantics
 
