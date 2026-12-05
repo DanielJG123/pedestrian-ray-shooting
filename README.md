@@ -163,6 +163,12 @@ prs::Hit h = room.shoot(prs::Point(prs::Rational(1, 2), 2), prs::Point(1, -2));
 bool visible = room.segment_inside(prs::Point(0, 0), prs::Point(4, 1));
 ```
 
+`prs::Rational` is GMP's `mpq_class`. Writing `prs::Rational(1, 2)` passes the exact
+fraction 1/2 (useful whenever a coordinate such as `1/3` or `1/10` is not an exact binary
+float); for binary floating-point inputs, `RayShooter` and the `shoot(sx, sy, dx, dy)`
+overload accept `double` coordinates and convert each finite value exactly to its dyadic
+rational via `prs::exact(double)`.
+
 [`examples/basic.cpp`](examples/basic.cpp) is a complete runnable demonstration in that
 L-shaped room: a ray from an interior point, a ray from a polygon vertex, and segments
 that stay inside or cross the notch. You can compile it either as `main.cpp` against an
@@ -214,14 +220,25 @@ failed export prints `example_basic: could not write ...` and exits nonzero.
 ## Interface
 
 | Call | Result |
-|---|---|
-| `RayShooter(ring, options)` | Builds the structure. The ring is a list of `(x, y)` doubles or exact `prs::Point`s, in either orientation, without holes. |
-| `shoot(source, direction)` | `Hit` for a ray from any point of the closed polygon. |
+| --- | --- |
+| `RayShooter(ring)` *(optional `prs::Options`)* | Builds the structure. `ring` may be `std::initializer_list<std::pair<double, double>>`, `std::vector<std::pair<double, double>>`, or `std::vector<prs::Point>`, in either winding order, without holes. |
+| `shoot(source, direction)` | `Hit` for a ray from any `prs::Point` of the closed polygon (also accepts `shoot(double sx, double sy, double dx, double dy)`). |
 | `shoot_from_vertex(i, direction)` | Same, from input vertex `i`, with no point location. |
-| `segment_inside(a, b)` | Whether the closed segment lies in the closed polygon (false if either endpoint is outside, in either order). |
+| `segment_inside(a, b)` | Whether the closed segment between `prs::Point`s `a` and `b` lies in the closed polygon (`false` if either endpoint is outside, in either order). |
+
+Optional build settings via `RayShooter(ring, options)` (`struct prs::Options`):
+- `weights`: `Options::Weights::Paper` (default, Hershberger–Suri bay and tangent weights)
+  or `Options::Weights::Uniform` (equal weights, mainly for benchmarking).
+- `tangents_at_all_levels` (`false` by default): compute tangent weights at every geodesic
+  decomposition level instead of only the paper's top levels.
+- `check_simple` (`true` by default): run the exact O(n log n) polygon simplicity check on
+  construction (set to `false` only if the caller already validated simplicity).
+- `index_fallback` (`true` by default): use a lazy bounding-box tree over faces when a
+  query origin lies on the vertical line through a mesh vertex, rather than scanning every
+  face.
 
 A `Hit` gives:
-- `t`, an exact rational: the foot is `source + t·direction`;
+- `t`, an exact rational (`prs::Rational`, i.e., `mpq_class`): the foot is `source + t·direction`;
 - the `foot` point;
 - `kind` and `index`: the input edge whose relative interior the ray leaves through,
   or the input vertex where it leaves;
@@ -236,16 +253,18 @@ rationals). If you assign the public fields `x` and `y` directly, assign canonic
 
 Query cost: a ray from a vertex or an edge walks O(log n) triangles. A ray from an arbitrary
 point first locates it with a randomized search structure, built with a fixed seed. A point
-exactly on the vertical line through a mesh vertex can take a slower exact fallback that
-scans faces, O(n) at worst (docs/implementation-notes.md).
+exactly on the vertical line through a mesh vertex can take a slower exact fallback
+(searching the face bounding-box tree, O(n) at worst; see
+[docs/implementation-notes.md](docs/implementation-notes.md)).
 
 ### Algebraic coordinates
 
 `prs::FieldRayShooter<FT>` (header `prs/field_ray_shooter.hpp`) shoots rays whose source
 and direction have coordinates in any exact ordered field `FT` constructible from
 `prs::Rational`, for example real algebraic numbers. `FT` needs `+`, `-` (binary and
-unary), `*`, `/`, an ADL `sgn`, and a default constructor (the walker value-initializes
-its coordinates).
+unary), `*`, `/`, a default constructor (the walker value-initializes its coordinates), and
+an unqualified `sgn(x)` function found by argument-dependent lookup (ADL) returning an
+integer `< 0`, `0`, or `> 0` (matching GMP's `sgn`).
 - **Calls:** `shoot_from_edge(e, sx, sy, dx, dy)` for a source on the closed input edge
   `e`, and `shoot_from_vertex(i, dx, dy)`.
 - **Cost:** the source's edge or vertex is given, so there is no point location. A query
@@ -262,7 +281,9 @@ its coordinates).
 visibility polygon from a polygon vertex in exact O(n) time for any simple polygon. It
 follows Algorithm 1 of Joe and Simpson (1987), the corrected form of Lee's algorithm,
 extended to handle equal polar angles around the viewpoint (collinear vertices and radial
-edges) without an O(n log n) V0 pre-check or O(n^2) fallback.
+edges) without an O(n log n) pre-check or O(n^2) fallback. In Joe and Simpson's paper,
+assumption **V0** is the general-position condition that no two vertices other than the
+viewpoint share the same polar angle (ray direction) from the viewpoint.
 - **Output:** the boundary chain from the vertex's successor to its predecessor. Each
   point is labelled as a polygon vertex or a point on a polygon edge.
 - **Visibility:** v is visible when the open segment from the viewpoint to v lies in the
@@ -270,15 +291,16 @@ edges) without an O(n log n) V0 pre-check or O(n^2) fallback.
   end points with `hidden = false`, although the open segments to them are edges: code
   that reads `vertex >= 0 && !hidden` as the strictly visible set must leave them out.
 - **Collinear vertices:** multiple vertices on the same sight line from the viewpoint
-  (violating Joe and Simpson's assumption V0) are handled directly in the O(n) pass. A
+  (violating assumption V0) are handled directly in the O(n) pass. A
   vertex behind a nearer vertex on its sight line is not visible; the chain follows the
   sight line past the nearer vertex, and the vertices met on that stretch are chain points
   marked `hidden` in a final O(n) pass over same-ray runs.
 - **Modes:** `visibility_from_vertex(polygon, z, mode)`. `VisibilityMode::Auto` (the default)
   emits the boundary directly in O(n) on strictly convex polygons and runs tie-safe Joe and
   Simpson in O(n) otherwise; `AssumeGeneralPosition` runs tie-safe Joe and Simpson directly
-  in O(n); `General` runs the independent O(n^2) angular-sweep oracle. `visibility_general_position`
-  remains available to test V0 explicitly.
+  in O(n); `General` runs the independent O(n^2) angular-sweep oracle.
+  `prs::visibility_general_position(polygon, z)` returns `true` when assumption V0 holds
+  around vertex `z`.
 
 ### Semantics
 
@@ -395,13 +417,13 @@ toolchain; write out the ring to replay a failure elsewhere.
 
 ## Performance
 
-`tools/stabbing_benchmark.cpp` counts the triangles a ray crosses, from polygon
-vertices toward other vertices
-([data](docs/benchmarks/stabbing.csv); g++ 16.2 -O2, Windows 11; up to n = 16,384). The
-archive was made with 300 sampled rays per polygon (`stabbing_benchmark <max n> 300`; the
-tool's default is 400): an independent rerun reproduced its walk-count columns with 300
-rays, and its means are not multiples of 1/400. The build timings were not reproduced.
-The columns are maxima over the sampled rays, not over every chord. In convex polygons every such ray crosses the polygon:
+All timings use exact GMP rational arithmetic with no floating-point filter yet.
+
+### Walk length and mesh build time
+
+In convex polygons, every vertex-to-vertex ray crosses the interior. Sampling rays from
+polygon vertices toward other vertices with [`tools/stabbing_benchmark.cpp`](tools/stabbing_benchmark.cpp)
+([full data](docs/benchmarks/stabbing.csv), g++ 16.2 `-O2`, Windows 11):
 
 | n | ordinary triangulation, worst ray | Hershberger–Suri, worst ray | build (s) |
 |---:|---:|---:|---:|
@@ -410,9 +432,29 @@ The columns are maxima over the sampled rays, not over every chord. In convex po
 | 4,096 | 3,882 | 23 | 0.52 |
 | 16,384 | 15,599 | 27 | 2.0 |
 
-In star-shaped polygons, combs and spirals up to n = 16,384, the worst walk found was
-59 triangles. Times are for exact rational arithmetic, and no floating-point filter is
-used yet.
+Across star-shaped polygons, combs, and spirals up to `n = 16,384`, the worst sampled walk
+was 59 triangles.
+
+### Per-query elapsed time
+
+Reproducible micro-benchmark ([`tools/benchmark_pr.cpp`](tools/benchmark_pr.cpp); 2,048
+seeded `shoot_from_vertex` queries per fixture, median of 5 runs, g++ 16.2 `-O3`,
+Windows 11, GMP 6.3.0):
+
+| Fixture | Vertices (`n`) | Build time (ms) | Time per query (µs) | Mean walk steps |
+| --- | ---: | ---: | ---: | ---: |
+| `convex` | 64 | 2.36 | 17.4 | 6.83 |
+| `concave` (star) | 64 | 5.87 | 19.8 | 5.92 |
+| `rectilinear` | 12 | 0.40 | 9.5 | 2.37 |
+
+See [`docs/pr-performance.md`](docs/pr-performance.md) for the exact command to compile
+and reproduce `tools/benchmark_pr.cpp` locally.
+
+*Archival note on `docs/benchmarks/stabbing.csv`:* the walk-count columns are maxima over
+300 sampled rays per polygon (`stabbing_benchmark <max n> 300`; the tool's default is 400),
+not over every possible chord. An independent rerun reproduced the walk-count columns with
+300 rays (whose means are not multiples of 1/400); the archived build timings were not
+independently reproduced.
 
 ## Papers
 
@@ -439,6 +481,17 @@ what each contributes. The essentials:
   *Comput. Geom.* 94:101710, 2021.
   [doi:10.1016/j.comgeo.2020.101710](https://doi.org/10.1016/j.comgeo.2020.101710)
   (implemented in [exact-max-rectangle](https://github.com/DanielJG123/exact-max-rectangle)).
+
+## Documentation map
+
+| Document | Contents |
+| --- | --- |
+| [`examples/basic.cpp`](examples/basic.cpp) & [`examples/plot_basic.py`](examples/plot_basic.py) | Runnable ray-shooting and segment-containment demo with optional Matplotlib plot |
+| [`docs/implementation-notes.md`](docs/implementation-notes.md) | Open paper details: Steiner placement, collinear inputs, tangent chains, admissibility, and point-location fallback |
+| [`docs/papers.md`](docs/papers.md) | Complete bibliography and what each paper contributes |
+| [`docs/pr-performance.md`](docs/pr-performance.md) | Reproducing per-query and build-time benchmarks (`tools/benchmark_pr.cpp`) |
+| [`docs/benchmarks/stabbing.csv`](docs/benchmarks/stabbing.csv) | Archived walk-count and build-time benchmark data up to `n = 16,384` |
+| [`CONTRIBUTING.md`](CONTRIBUTING.md) | Building the test suite, local Windows MSYS2 CI reproduction, and `cpack` packaging |
 
 ## Related repositories
 
