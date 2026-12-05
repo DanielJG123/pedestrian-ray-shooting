@@ -11,8 +11,10 @@ with O(n) Steiner points so any ray inside it crosses only O(log n) triangles.
 ## At a glance
 
 - **Capabilities:**
-  - **Ray shooting (`prs::RayShooter::shoot`, `shoot_from_vertex`):** exact first boundary
-    hit from any interior, boundary, or vertex origin in O(log n) triangle walks.
+  - **Ray shooting (`prs::RayShooter::shoot`, `shoot_from_vertex`):** finds the first exit
+    from the closed polygon. A ray can graze a vertex or follow an edge and continue while
+    it stays inside the closed polygon. The walk crosses O(log n) triangles. `shoot` also
+    locates the origin, which can take O(n) in the degenerate fallback.
   - **Segment containment (`segment_inside`):** exact test for whether a closed segment
     stays inside the closed polygon.
   - **Vertex visibility polygons (`prs::visibility_from_vertex`):** exact O(n) visibility
@@ -133,10 +135,10 @@ Clone the repository and install the headers and CMake configuration into a pref
 ```sh
 git clone https://github.com/DanielJG123/pedestrian-ray-shooting.git
 cd pedestrian-ray-shooting
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+cmake -S . -B build-install -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DPRS_BUILD_TESTS=OFF -DPRS_BUILD_TOOLS=OFF \
   -DCMAKE_PREFIX_PATH="${DEP_PREFIX:-}"
-cmake --install build --prefix /path/to/prs
+cmake --install build-install --prefix /path/to/prs
 ```
 
 Set `DEP_PREFIX` by platform before running `cmake`:
@@ -144,10 +146,10 @@ Set `DEP_PREFIX` by platform before running `cmake`:
 - **macOS:** `export DEP_PREFIX="$(brew --prefix)"`
 - **Windows (MSYS2 MINGW64 shell):** `export DEP_PREFIX="C:/msys64/mingw64"`
 
-To build and run the full test suite from the checkout instead, omit
-`-DPRS_BUILD_TESTS=OFF` and run `cmake --build build && ctest --test-dir build --output-on-failure`.
-For local Windows CI reproduction and `cpack` archive generation, see
-[`CONTRIBUTING.md`](CONTRIBUTING.md).
+To run the full test suite, use the separate build directory in [Building and running
+the full test suite](CONTRIBUTING.md#building-and-running-the-full-test-suite).
+[`CONTRIBUTING.md`](CONTRIBUTING.md) also covers local Windows CI reproduction and
+`cpack` archive generation.
 
 ## Example
 
@@ -178,10 +180,10 @@ above) or directly from a cloned checkout (tests are not needed):
 ```sh
 git clone https://github.com/DanielJG123/pedestrian-ray-shooting.git
 cd pedestrian-ray-shooting
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DPRS_BUILD_TESTS=OFF \
-  -DCMAKE_PREFIX_PATH="${DEP_PREFIX:-}"
-cmake --build build --target example_basic
-./build/example_basic
+cmake -S . -B build-example -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DPRS_BUILD_TESTS=OFF -DPRS_BUILD_TOOLS=ON -DCMAKE_PREFIX_PATH="${DEP_PREFIX:-}"
+cmake --build build-example --target example_basic
+./build-example/example_basic
 ```
 
 Expected output:
@@ -499,7 +501,7 @@ what each contributes. The essentials:
 
 | Repository | Role | Language | License |
 | --- | --- | --- | --- |
-| [`pedestrian-ray-shooting`](https://github.com/DanielJG123/pedestrian-ray-shooting) *(this repo)* | Exact O(log n) ray shooting (Hershberger–Suri Steiner triangulation), segment containment, O(n) vertex visibility polygons, and algebraic-field ray shooting | Header-only C++17 | MIT *(links GMP, LGPL-3.0 / GPL-2.0)* |
+| [`pedestrian-ray-shooting`](https://github.com/DanielJG123/pedestrian-ray-shooting) *(this repo)* | Exact ray shooting with O(log n) triangle walks (Hershberger–Suri Steiner triangulation), segment containment, O(n) vertex visibility polygons, and algebraic-field ray shooting | Header-only C++17 | MIT *(links GMP, LGPL-3.0 / GPL-2.0)* |
 | [`exact-max-rectangle`](https://github.com/DanielJG123/exact-max-rectangle) | Exact maximum-area inscribed rectangle in a simple polygon built on this library (pruned & multi-threaded solver, exact algebraic outputs, PyPI wheels and CMake package) | Python & header-only C++17 | MIT *(links FLINT/MPFR/GMP, LGPL-3.0)* |
 | [`ProjectMIR`](https://github.com/DanielJG123/ProjectMIR) | Earlier exact implementation of Choi, Lee and Ahn's algorithm with an interactive rotating-staircase HTML viewer, contact inspection, and built-in visualizers (source build, small inputs) | Python & C++17 | GPL-3.0 |
 
