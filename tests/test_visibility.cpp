@@ -91,21 +91,7 @@ int main() {
         for (auto& [x, y] : mir) x = -x;
         polygons.push_back({"rectilinear spiral mirrored " + std::to_string(turns), mir});
     }
-    {
-        prs_test::Ring comb;
-        const int teeth = 5;
-        comb.push_back({0, 0});
-        comb.push_back({2 * teeth + 2, 0});
-        comb.push_back({2 * teeth + 2, 4});
-        for (int t = teeth - 1; t >= 0; --t) {
-            comb.push_back({2 * t + 3, 4});
-            comb.push_back({2 * t + 3, 1});
-            comb.push_back({2 * t + 2, 1});
-            comb.push_back({2 * t + 2, 4});
-        }
-        comb.push_back({0, 4});
-        polygons.push_back({"aligned comb 5", comb});
-    }
+    polygons.push_back({"aligned comb 5", prs_test::aligned_comb(5)});
     polygons.push_back({"diagonal staircase comb",
                         {{0, 0}, {12, 0}, {12, 12}, {11, 11}, {10, 9}, {9, 9},
                          {7, 7}, {6, 5}, {5, 5}, {3, 3}, {2, 1}, {1, 1}, {0, 12}}});
@@ -239,21 +225,7 @@ int main() {
     // vertices per sight line) runs in O(n) with edges_scanned <= n, and a medium comb
     // (n = 164) is cross-checked against the O(n^2) general oracle on degenerate viewpoints.
     {
-        auto make_comb = [](int teeth) {
-            std::vector<Point> ring;
-            ring.emplace_back(Rational(0), Rational(0));
-            ring.emplace_back(Rational(2 * teeth + 2), Rational(0));
-            ring.emplace_back(Rational(2 * teeth + 2), Rational(4));
-            for (int t = teeth - 1; t >= 0; --t) {
-                ring.emplace_back(Rational(2 * t + 3), Rational(4));
-                ring.emplace_back(Rational(2 * t + 3), Rational(1));
-                ring.emplace_back(Rational(2 * t + 2), Rational(1));
-                ring.emplace_back(Rational(2 * t + 2), Rational(4));
-            }
-            ring.emplace_back(Rational(0), Rational(4));
-            return SimplePolygon(ring);
-        };
-        SimplePolygon large = make_comb(200);
+        const SimplePolygon large(prs_test::aligned_comb(200));
         const int nl = large.size();
         for (int z : {0, 1, 2, 3, 4, 5, nl / 2, nl - 2, nl - 1}) {
             check(!visibility_general_position(large, z), "large comb: V0 fails at " + std::to_string(z));
@@ -262,7 +234,7 @@ int main() {
             check(V.chain.front().vertex == large.next(z) && V.chain.back().vertex == large.prev(z),
                   "large comb: endpoints at " + std::to_string(z));
         }
-        SimplePolygon med = make_comb(40);
+        const SimplePolygon med(prs_test::aligned_comb(40));
         const int nm = med.size();
         for (int z : {0, 1, 4, nm / 2, nm - 1}) {
             check(!visibility_general_position(med, z), "medium comb: V0 fails at " + std::to_string(z));
