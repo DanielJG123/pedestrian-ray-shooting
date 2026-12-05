@@ -421,11 +421,13 @@ All timings use exact GMP rational arithmetic with no floating-point filter yet.
 
 ### Walk length and mesh build time
 
-In convex polygons, every vertex-to-vertex ray crosses the interior. Sampling rays from
-polygon vertices toward other vertices with [`tools/stabbing_benchmark.cpp`](tools/stabbing_benchmark.cpp)
-([full data](docs/benchmarks/stabbing.csv), g++ 16.2 `-O2`, Windows 11):
+In a convex polygon, a ray aimed at another vertex stays in the closed polygon until it
+reaches that vertex. Rays aimed at adjacent vertices follow an edge.
+[`tools/stabbing_benchmark.cpp`](tools/stabbing_benchmark.cpp) samples these directions
+and reports the maximum walk length over the sampled rays
+([full data](docs/benchmarks/stabbing.csv), g++ 16.2 `-O2`, Windows 11).
 
-| n | ordinary triangulation, worst ray | Hershberger–Suri, worst ray | build (s) |
+| n | Ordinary triangulation, max sampled walk | Hershberger–Suri, max sampled walk | Build (s) |
 |---:|---:|---:|---:|
 | 256 | 240 | 15 | 0.02 |
 | 1,024 | 991 | 19 | 0.08 |
@@ -450,11 +452,11 @@ Windows 11, GMP 6.3.0):
 See [`docs/pr-performance.md`](docs/pr-performance.md) for the exact command to compile
 and reproduce `tools/benchmark_pr.cpp` locally.
 
-*Archival note on `docs/benchmarks/stabbing.csv`:* the walk-count columns are maxima over
-300 sampled rays per polygon (`stabbing_benchmark <max n> 300`; the tool's default is 400),
-not over every possible chord. An independent rerun reproduced the walk-count columns with
-300 rays (whose means are not multiples of 1/400); the archived build timings were not
-independently reproduced.
+*Archival note on `docs/benchmarks/stabbing.csv`:* the archive used 300 randomly sampled
+rays per polygon (`stabbing_benchmark <max n> 300`; the tool's default is 400). For each
+comb the benchmark adds one ray along the corridor under the teeth before recording the
+walk statistics. An independent rerun reproduced the walk-count columns using that ray
+count. Build timings are from the original run.
 
 ## Papers
 
