@@ -11,8 +11,10 @@ with O(n) Steiner points so any ray inside it crosses only O(log n) triangles.
 ## At a glance
 
 - **Capabilities:**
-  - **Ray shooting (`prs::RayShooter::shoot`, `shoot_from_vertex`):** exact first boundary
-    hit from any interior, boundary, or vertex origin in O(log n) triangle walks.
+  - **Ray shooting (`prs::RayShooter::shoot`, `shoot_from_vertex`):** finds the first exit
+    from the closed polygon. A ray can graze a vertex or follow an edge and continue while
+    it stays inside the closed polygon. The walk crosses O(log n) triangles. `shoot` also
+    locates the origin, which can take O(n) in the degenerate fallback.
   - **Segment containment (`segment_inside`):** exact test for whether a closed segment
     stays inside the closed polygon.
   - **Vertex visibility polygons (`prs::visibility_from_vertex`):** exact O(n) visibility
@@ -403,7 +405,7 @@ what each contributes. The essentials:
 
 | Repository | Role | Language | License |
 | --- | --- | --- | --- |
-| [`pedestrian-ray-shooting`](https://github.com/DanielJG123/pedestrian-ray-shooting) *(this repo)* | Exact O(log n) ray shooting (Hershberger–Suri Steiner triangulation), segment containment, O(n) vertex visibility polygons, and algebraic-field ray shooting | Header-only C++17 | MIT *(links GMP, LGPL-3.0 / GPL-2.0)* |
+| [`pedestrian-ray-shooting`](https://github.com/DanielJG123/pedestrian-ray-shooting) *(this repo)* | Exact ray shooting with O(log n) triangle walks (Hershberger–Suri Steiner triangulation), segment containment, O(n) vertex visibility polygons, and algebraic-field ray shooting | Header-only C++17 | MIT *(links GMP, LGPL-3.0 / GPL-2.0)* |
 | [`exact-max-rectangle`](https://github.com/DanielJG123/exact-max-rectangle) | Exact maximum-area inscribed rectangle in a simple polygon built on this library (pruned & multi-threaded solver, exact algebraic outputs, PyPI wheels and CMake package) | Python & header-only C++17 | MIT *(links FLINT/MPFR/GMP, LGPL-3.0)* |
 | [`ProjectMIR`](https://github.com/DanielJG123/ProjectMIR) | Earlier exact implementation of Choi, Lee and Ahn's algorithm with an interactive rotating-staircase HTML viewer, contact inspection, and built-in visualizers (source build, small inputs) | Python & C++17 | GPL-3.0 |
 
