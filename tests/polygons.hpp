@@ -44,6 +44,20 @@ inline Ring comb(int teeth, unsigned seed) {
     return r;
 }
 
+// Aligned rectilinear comb with 4 * teeth + 4 vertices and many same-ray ties.
+inline Ring aligned_comb(int teeth) {
+    Ring ring{{0, 0}, {2.0 * teeth + 2, 0}, {2.0 * teeth + 2, 4}};
+    for (int t = teeth - 1; t >= 0; --t) {
+        const double x = 2.0 * t;
+        ring.emplace_back(x + 3, 4);
+        ring.emplace_back(x + 3, 1);
+        ring.emplace_back(x + 2, 1);
+        ring.emplace_back(x + 2, 4);
+    }
+    ring.emplace_back(0, 4);
+    return ring;
+}
+
 // Square spiral corridor with `turns` quarter turns; perturbed for general position.
 inline Ring spiral(int turns, unsigned seed) {
     std::mt19937_64 g(seed);
