@@ -38,10 +38,120 @@ with O(n) Steiner points so any ray inside it crosses only O(log n) triangles.
 | CMake target | `prs::prs` | `target_link_libraries(my_app PRIVATE prs::prs)` |
 | C++ namespace | `prs` | `#include "prs/ray_shooter.hpp"` |
 
-Jump to [Quick start](#quick-start), [Use the installed CMake package](#use-the-installed-cmake-package),
-or the runnable [Example](#example) (`examples/basic.cpp`).
+Jump to [Installation](#installation), [Example](#example) (`examples/basic.cpp`), or
+[Interface](#interface).
 
-## Quick start
+## Installation
+
+You can use `pedestrian-ray-shooting` either by **consuming a prebuilt CMake release
+archive** or by **building and installing from a source checkout**. Both provide the
+`pedestrian_ray_shooting` CMake package and `prs::prs` header-only target.
+
+### Supported platforms & prerequisites
+
+Requires a C++17 compiler, CMake ≥ 3.18, Ninja (or another CMake generator), and **GMP**
+with its C++ bindings (`gmpxx`):
+
+| Platform | Shell & toolchain | System dependencies | Dependency prefix |
+| --- | --- | --- | --- |
+| **Linux** (Debian/Ubuntu) | GCC / Clang (C++17), CMake ≥ 3.18 | `sudo apt-get install -y build-essential cmake ninja-build libgmp-dev` | System default |
+| **macOS** (Homebrew) | Xcode Command Line Tools (C++17), CMake ≥ 3.18 | `brew install cmake ninja gmp` | `$(brew --prefix)` (typically `/opt/homebrew`) |
+| **Windows** (MSYS2 **MINGW64**)* | **MSYS2 MINGW64** shell, MinGW-w64 GCC (C++17), CMake ≥ 3.18 | `pacman -S mingw-w64-x86_64-gcc mingw-w64-x86_64-cmake mingw-w64-x86_64-ninja mingw-w64-x86_64-gmp` | `C:/msys64/mingw64` |
+
+\* **MSYS2 subsystem rule:** Use **MSYS2 MINGW64** consistently (shell, `mingw-w64-x86_64-*`
+packages, `-G Ninja`, and `C:/msys64/mingw64` prefix) to match this repository's validated
+Windows CI setup and `exact-max-rectangle`'s Windows setup. Keep `/c/msys64/mingw64/bin`
+on `PATH` when running built binaries.
+
+### Option 1: Consuming a prebuilt CMake release archive
+
+Download the release tarball and `SHA256SUMS.txt` from the
+[latest GitHub release](https://github.com/DanielJG123/pedestrian-ray-shooting/releases/latest)
+(shown below for `v0.2.1`), verify the SHA-256 checksum, and extract:
+
+```sh
+# Linux and MSYS2 MINGW64 (nothing is extracted unless the checksum matches)
+curl -fLO https://github.com/DanielJG123/pedestrian-ray-shooting/releases/download/v0.2.1/pedestrian-ray-shooting-0.2.1.tar.gz &&
+  curl -fLO https://github.com/DanielJG123/pedestrian-ray-shooting/releases/download/v0.2.1/SHA256SUMS.txt &&
+  sha256sum -c SHA256SUMS.txt &&
+  tar -xzf pedestrian-ray-shooting-0.2.1.tar.gz
+```
+
+```sh
+# macOS
+curl -fLO https://github.com/DanielJG123/pedestrian-ray-shooting/releases/download/v0.2.1/pedestrian-ray-shooting-0.2.1.tar.gz &&
+  curl -fLO https://github.com/DanielJG123/pedestrian-ray-shooting/releases/download/v0.2.1/SHA256SUMS.txt &&
+  shasum -a 256 -c SHA256SUMS.txt &&
+  tar -xzf pedestrian-ray-shooting-0.2.1.tar.gz
+```
+
+The archive contains the headers and CMake configuration; your build resolves GMP and
+GMPXX from your machine. In your project's `CMakeLists.txt`:
+
+```cmake
+cmake_minimum_required(VERSION 3.18)
+project(my_app LANGUAGES CXX)
+
+find_package(pedestrian_ray_shooting 0.2 CONFIG REQUIRED)
+
+add_executable(my_app main.cpp)
+target_link_libraries(my_app PRIVATE prs::prs)
+```
+
+Use [`examples/basic.cpp`](examples/basic.cpp) as `main.cpp`, then configure and build
+with `CMAKE_PREFIX_PATH` pointing to the extracted archive (and your platform dependency
+prefix on macOS or Windows):
+
+```sh
+# Linux
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_PREFIX_PATH="/path/to/pedestrian-ray-shooting-0.2.1"
+cmake --build build
+./build/my_app
+```
+
+```sh
+# macOS (pass Homebrew's prefix so CMake finds GMP)
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_PREFIX_PATH="/path/to/pedestrian-ray-shooting-0.2.1;$(brew --prefix)"
+cmake --build build
+./build/my_app
+```
+
+```sh
+# Windows (from an MSYS2 MINGW64 shell)
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_PREFIX_PATH="/path/to/pedestrian-ray-shooting-0.2.1;C:/msys64/mingw64"
+cmake --build build
+./build/my_app
+```
+
+### Option 2: Building and installing from a source checkout
+
+Clone the repository and install the headers and CMake configuration into a prefix:
+
+```sh
+git clone https://github.com/DanielJG123/pedestrian-ray-shooting.git
+cd pedestrian-ray-shooting
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DPRS_BUILD_TESTS=OFF -DPRS_BUILD_TOOLS=OFF \
+  -DCMAKE_PREFIX_PATH="${DEP_PREFIX:-}"
+cmake --install build --prefix /path/to/prs
+```
+
+Set `DEP_PREFIX` by platform before running `cmake`:
+- **Linux:** leave `DEP_PREFIX` unset.
+- **macOS:** `export DEP_PREFIX="$(brew --prefix)"`
+- **Windows (MSYS2 MINGW64 shell):** `export DEP_PREFIX="C:/msys64/mingw64"`
+
+To build and run the full test suite from the checkout instead, omit
+`-DPRS_BUILD_TESTS=OFF` and run `cmake --build build && ctest --test-dir build --output-on-failure`.
+For local Windows CI reproduction and `cpack` archive generation, see
+[`CONTRIBUTING.md`](CONTRIBUTING.md).
+
+## Example
+
+The core usage fits in a few lines:
 
 ```cpp
 #include "prs/ray_shooter.hpp"
@@ -53,32 +163,24 @@ prs::Hit h = room.shoot(prs::Point(prs::Rational(1, 2), 2), prs::Point(1, -2));
 bool visible = room.segment_inside(prs::Point(0, 0), prs::Point(4, 1));
 ```
 
-Build and test (requires CMake 3.18+, a C++17 compiler and GMP with its C++ interface):
+[`examples/basic.cpp`](examples/basic.cpp) is a complete runnable demonstration in that
+L-shaped room: a ray from an interior point, a ray from a polygon vertex, and segments
+that stay inside or cross the notch. You can compile it either as `main.cpp` against an
+installed package (see [Option 1](#option-1-consuming-a-prebuilt-cmake-release-archive)
+above) or directly from a cloned checkout (tests are not needed):
 
 ```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build
-ctest --test-dir build
-```
-
-On Debian/Ubuntu, install `libgmp-dev`; with MSYS2, install `mingw-w64-x86_64-gmp` and
-pass `-DCMAKE_PREFIX_PATH=C:/msys64/mingw64`.
-
-## Example
-
-`examples/basic.cpp` is a runnable demonstration in an L-shaped room: a ray from an
-interior point, a ray from a polygon vertex, and segments that stay inside or cross the
-notch. Build and run it from the checkout (tests are not needed):
-
-```sh
-cmake -S . -B build -DPRS_BUILD_TESTS=OFF
+git clone https://github.com/DanielJG123/pedestrian-ray-shooting.git
+cd pedestrian-ray-shooting
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DPRS_BUILD_TESTS=OFF \
+  -DCMAKE_PREFIX_PATH="${DEP_PREFIX:-}"
 cmake --build build --target example_basic
 ./build/example_basic
 ```
 
 Expected output:
 
-```
+```text
 interior ray: t = 1, foot = (3/2, 0), edge 0, 5 walk steps
 vertex ray: t = 4, foot = (0, 1), edge 5, 3 walk steps
 segment (0.5, 0.5)-(3.5, 0.5): inside
@@ -97,9 +199,9 @@ entered plus mesh edges travelled along. The vertex ray follows a boundary edge,
 steps include an edge rather than three crossed triangles.
 
 The example also writes `ray_shooting_plot.txt` with the polygon, rays and segments as
-approximate coordinates, and `examples/plot_basic.py` (optional, needs matplotlib) draws
-the room, the rays with their hit markers and the segments colored by their verdict on
-equal axes:
+approximate coordinates, and [`examples/plot_basic.py`](examples/plot_basic.py) (optional,
+needs matplotlib) draws the room, the rays with their hit markers and the segments colored
+by their verdict on equal axes (producing the figure at the top of this README):
 
 ```sh
 pip install matplotlib
@@ -107,68 +209,7 @@ python examples/plot_basic.py   # saves ray_shooting.png
 ```
 
 The plot file holds approximations for display only; the printed results are exact. A
-failed export prints `example_basic: could not write ...` and exits nonzero. To link your
-own program against the library, use the installed CMake package in the next section
-(`find_package(pedestrian_ray_shooting 0.2 CONFIG REQUIRED)` and link `prs::prs`).
-
-### Use the installed CMake package
-
-Download and extract the CMake package archive from the
-[GitHub release](https://github.com/DanielJG123/pedestrian-ray-shooting/releases).
-Install the GMP development package for your platform. The archive includes the headers
-and CMake configuration. Your build resolves GMP and GMPXX on your machine.
-
-Alternatively, install from a source checkout:
-
-```sh
-cmake -S . -B build -DPRS_BUILD_TESTS=OFF -DPRS_BUILD_TOOLS=OFF
-cmake --install build --prefix /path/to/prs
-```
-
-In your project's `CMakeLists.txt`:
-
-```cmake
-cmake_minimum_required(VERSION 3.18)
-project(my_app LANGUAGES CXX)
-
-find_package(pedestrian_ray_shooting 0.2 CONFIG REQUIRED)
-
-add_executable(my_app main.cpp)
-target_link_libraries(my_app PRIVATE prs::prs)
-```
-
-Configure your project with `-DCMAKE_PREFIX_PATH=/path/to/prs`, using the extracted or
-installed prefix. If GMP lives outside the default search paths, add its prefix to
-`CMAKE_PREFIX_PATH` too, separated by a semicolon. For example, use
-`-DCMAKE_PREFIX_PATH="/path/to/prs;C:/msys64/mingw64"` with MSYS2.
-
-The package uses C++17 and is tested on Linux, macOS, and Windows (MSYS2 MinGW-w64) in
-CI. The release archive can be generated from a configured source build with
-`cpack --config build/CPackConfig.cmake`.
-
-### Reproducing the Windows MSYS2 CI check locally
-
-From an MSYS2 **MINGW64** shell (with `mingw-w64-x86_64-gcc`, `mingw-w64-x86_64-cmake`,
-`mingw-w64-x86_64-ninja`, and `mingw-w64-x86_64-gmp` installed):
-
-```sh
-mingw="$(cygpath -m /mingw64)"
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$mingw"
-cmake --build build
-ctest --test-dir build --output-on-failure --no-tests=error -j 4 \
-  -R '^(test_polygon|test_semantics|test_collinear|test_visibility|test_field_ray_shooter)$'
-./build/example_basic
-
-prefix="$(cygpath -m "${TMPDIR:-/tmp}/prs-install")"
-relocated="$(cygpath -m "${TMPDIR:-/tmp}/prs-relocated")"
-rm -rf "$prefix" "$relocated"
-cmake --install build --prefix "$prefix"
-mv "$prefix" "$relocated"
-cmake -S tests/package_consumer -B build/package-consumer -G Ninja \
-  -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$relocated;$mingw"
-cmake --build build/package-consumer
-ctest --test-dir build/package-consumer --output-on-failure --no-tests=error
-```
+failed export prints `example_basic: could not write ...` and exits nonzero.
 
 ## Interface
 
