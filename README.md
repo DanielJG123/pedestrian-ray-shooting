@@ -133,10 +133,10 @@ Clone the repository and install the headers and CMake configuration into a pref
 ```sh
 git clone https://github.com/DanielJG123/pedestrian-ray-shooting.git
 cd pedestrian-ray-shooting
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+cmake -S . -B build-install -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DPRS_BUILD_TESTS=OFF -DPRS_BUILD_TOOLS=OFF \
   -DCMAKE_PREFIX_PATH="${DEP_PREFIX:-}"
-cmake --install build --prefix /path/to/prs
+cmake --install build-install --prefix /path/to/prs
 ```
 
 Set `DEP_PREFIX` by platform before running `cmake`:
@@ -144,10 +144,10 @@ Set `DEP_PREFIX` by platform before running `cmake`:
 - **macOS:** `export DEP_PREFIX="$(brew --prefix)"`
 - **Windows (MSYS2 MINGW64 shell):** `export DEP_PREFIX="C:/msys64/mingw64"`
 
-To build and run the full test suite from the checkout instead, omit
-`-DPRS_BUILD_TESTS=OFF` and run `cmake --build build && ctest --test-dir build --output-on-failure`.
-For local Windows CI reproduction and `cpack` archive generation, see
-[`CONTRIBUTING.md`](CONTRIBUTING.md).
+To run the full test suite, use the separate build directory in [Building and running
+the full test suite](CONTRIBUTING.md#building-and-running-the-full-test-suite).
+[`CONTRIBUTING.md`](CONTRIBUTING.md) also covers local Windows CI reproduction and
+`cpack` archive generation.
 
 ## Example
 
@@ -172,10 +172,10 @@ above) or directly from a cloned checkout (tests are not needed):
 ```sh
 git clone https://github.com/DanielJG123/pedestrian-ray-shooting.git
 cd pedestrian-ray-shooting
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DPRS_BUILD_TESTS=OFF \
-  -DCMAKE_PREFIX_PATH="${DEP_PREFIX:-}"
-cmake --build build --target example_basic
-./build/example_basic
+cmake -S . -B build-example -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DPRS_BUILD_TESTS=OFF -DPRS_BUILD_TOOLS=ON -DCMAKE_PREFIX_PATH="${DEP_PREFIX:-}"
+cmake --build build-example --target example_basic
+./build-example/example_basic
 ```
 
 Expected output:
