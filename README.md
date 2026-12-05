@@ -1,20 +1,45 @@
 # pedestrian-ray-shooting
 
-Exact ray shooting in a simple polygon, implemented as described by John Hershberger
-and Subhash Suri in *A pedestrian approach to ray shooting: Shoot a ray, take a walk*
-(Journal of Algorithms 18(3):403–431, 1995; DIMACS Technical Report 93-56, 1993).
+Header-only C++17 library for exact ray shooting, segment containment, and vertex
+visibility polygons in a simple polygon. It implements John Hershberger and Subhash Suri's
+Steiner triangulation (*A pedestrian approach to ray shooting: Shoot a ray, take a walk*,
+*J. Algorithms* 18(3):403–431, 1995; DIMACS TR 93-56, 1993): the polygon is triangulated
+with O(n) Steiner points so any ray inside it crosses only O(log n) triangles.
 
-The polygon is triangulated with O(n) Steiner points so that every segment inside it
-crosses only O(log n) triangles. A query locates the triangle holding the ray's origin
-and walks along the ray, triangle by triangle, until it leaves the polygon. The library
-is header-only C++17. Every geometric decision is an exact sign computed with GMP
-rationals, so answers are exact, including for rays that pass through vertices or run
-along edges.
+![Ray shooting and segment containment in an L-shaped room](docs/images/ray_shooting.png)
 
-We found no public implementation of this structure. We searched GitHub repositories,
-CGAL and the literature in November 2026; GitHub code search was not available
-without logging in. This repository is an independent implementation written from the
-paper.
+## At a glance
+
+- **Capabilities:**
+  - **Ray shooting (`prs::RayShooter::shoot`, `shoot_from_vertex`):** exact first boundary
+    hit from any interior, boundary, or vertex origin in O(log n) triangle walks.
+  - **Segment containment (`segment_inside`):** exact test for whether a closed segment
+    stays inside the closed polygon.
+  - **Vertex visibility polygons (`prs::visibility_from_vertex`):** exact O(n) visibility
+    polygon from any polygon vertex, including collinear vertices on the same sight line.
+  - **Algebraic-coordinate ray shooting (`prs::FieldRayShooter<FT>`):** O(log n) ray
+    shooting from edges or vertices over any exact ordered field (such as real algebraic
+    numbers).
+- **Input limits:** simple polygons without holes, repeated vertices, or consecutive 180°
+  (straight-angle) vertices (validated exactly in O(n log n) time). Non-consecutive
+  collinear vertices—such as rectilinear floor plans and histograms—are supported, in
+  either winding order.
+- **Exact arithmetic:** every geometric decision is an exact sign computed with GMP
+  rationals (no floating-point tolerances or filters yet), so rays passing through vertices
+  or running along edges are handled exactly.
+- **License:** MIT (free for any use with copyright notice); links against GMP (LGPL-3.0
+  or GPL-2.0).
+
+### Package and consumer names
+
+| Surface | Name | Usage |
+| --- | --- | --- |
+| CMake package | `pedestrian_ray_shooting` | `find_package(pedestrian_ray_shooting 0.2 CONFIG REQUIRED)` |
+| CMake target | `prs::prs` | `target_link_libraries(my_app PRIVATE prs::prs)` |
+| C++ namespace | `prs` | `#include "prs/ray_shooter.hpp"` |
+
+Jump to [Quick start](#quick-start), [Use the installed CMake package](#use-the-installed-cmake-package),
+or the runnable [Example](#example) (`examples/basic.cpp`).
 
 ## Quick start
 
@@ -350,6 +375,11 @@ used yet.
 
 ## Papers
 
+We found no public implementation of Hershberger and Suri's Steiner triangulation when
+searching GitHub repositories, CGAL, and the literature in November 2026 (GitHub code
+search was not available without logging in); this repository is an independent
+implementation written from the paper.
+
 [docs/papers.md](docs/papers.md) lists every paper the code follows, with links and
 what each contributes. The essentials:
 - **Hershberger and Suri, the algorithm implemented here.** J. Hershberger and S. Suri.
@@ -366,7 +396,16 @@ what each contributes. The essentials:
 - **Choi, Lee and Ahn, the application that motivated this library.** Y. Choi, S. Lee
   and H.-K. Ahn. Maximum-area and maximum-perimeter rectangles in polygons.
   *Comput. Geom.* 94:101710, 2021.
-  [doi:10.1016/j.comgeo.2020.101710](https://doi.org/10.1016/j.comgeo.2020.101710).
+  [doi:10.1016/j.comgeo.2020.101710](https://doi.org/10.1016/j.comgeo.2020.101710)
+  (implemented in [exact-max-rectangle](https://github.com/DanielJG123/exact-max-rectangle)).
+
+## Related repositories
+
+| Repository | Role | Language | License |
+| --- | --- | --- | --- |
+| [`pedestrian-ray-shooting`](https://github.com/DanielJG123/pedestrian-ray-shooting) *(this repo)* | Exact O(log n) ray shooting (Hershberger–Suri Steiner triangulation), segment containment, O(n) vertex visibility polygons, and algebraic-field ray shooting | Header-only C++17 | MIT *(links GMP, LGPL-3.0 / GPL-2.0)* |
+| [`exact-max-rectangle`](https://github.com/DanielJG123/exact-max-rectangle) | Exact maximum-area inscribed rectangle in a simple polygon built on this library (pruned & multi-threaded solver, exact algebraic outputs, PyPI wheels and CMake package) | Python & header-only C++17 | MIT *(links FLINT/MPFR/GMP, LGPL-3.0)* |
+| [`ProjectMIR`](https://github.com/DanielJG123/ProjectMIR) | Earlier exact implementation of Choi, Lee and Ahn's algorithm with an interactive rotating-staircase HTML viewer, contact inspection, and built-in visualizers (source build, small inputs) | Python & C++17 | GPL-3.0 |
 
 ## License and citation
 
